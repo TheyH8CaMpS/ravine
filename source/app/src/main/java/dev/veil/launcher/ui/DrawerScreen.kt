@@ -24,12 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +50,7 @@ import androidx.tv.material3.Text
 import dev.veil.launcher.AppSheet
 import dev.veil.launcher.LauncherState
 import dev.veil.launcher.data.AppEntry
+import dev.veil.launcher.data.DockMarkStyle
 import kotlinx.coroutines.delay
 
 private val TileShape = RoundedCornerShape(18.dp)
@@ -72,6 +77,7 @@ fun DrawerScreen(state: LauncherState) {
             itemsIndexed(state.apps, key = { _, a -> a.pkg }) { i, app ->
                 AppTile(
                     app = app,
+                    style = state.dockMarks,
                     pinned = state.isPinned(app),
                     onClick = { state.launch(app) },
                     onLongClick = { state.sheet = AppSheet(app, fromHome = false) },
@@ -83,12 +89,13 @@ fun DrawerScreen(state: LauncherState) {
 }
 
 @Composable
-private fun AppTile(app: AppEntry, pinned: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier) {
+private fun AppTile(app: AppEntry, style: DockMarkStyle, pinned: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier) {
     val glass = rememberGlassMotion()
+    var focused by remember { mutableStateOf(false) }
     Card(
         onClick = { Sfx.select(); onClick() },
         onLongClick = onLongClick,
-        modifier = modifier.fillMaxWidth().aspectRatio(16f / 9f).focusSound().glassTilt(glass),
+        modifier = modifier.fillMaxWidth().aspectRatio(16f / 9f).onFocusChanged { focused = it.isFocused }.focusSound().glassTilt(glass),
         shape = CardDefaults.shape(TileShape),
         scale = CardDefaults.scale(focusedScale = 1.05f),
         border = CardDefaults.border(focusedBorder = Border(BorderStroke(2.5.dp, Veil.Text), shape = TileShape)),
@@ -100,7 +107,7 @@ private fun AppTile(app: AppEntry, pinned: Boolean, onClick: () -> Unit, onLongC
                 Image(banner, contentDescription = app.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    app.icon?.let { Image(it, contentDescription = null, modifier = Modifier.size(34.dp)) }
+                    AppMark(app, style, focused, Modifier.size(34.dp))
                     Spacer(Modifier.height(6.dp))
                     Text(
                         app.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,

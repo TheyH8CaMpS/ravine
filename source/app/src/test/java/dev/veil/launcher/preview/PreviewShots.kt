@@ -10,10 +10,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -46,6 +49,8 @@ import dev.veil.launcher.fullScoresSlate
 import dev.veil.launcher.LauncherState
 import dev.veil.launcher.Screen
 import dev.veil.launcher.data.AppEntry
+import dev.veil.launcher.data.AppIcons
+import dev.veil.launcher.data.DockMarkStyle
 import dev.veil.launcher.data.CourtsideScores
 import dev.veil.launcher.data.Updates
 import dev.veil.launcher.data.WatchItem
@@ -171,11 +176,11 @@ class PreviewShots {
 
     /**
      * Stand-in adaptive icon (dark background layer, the app's initial in its colour as the foreground), run
-     * through the same AppIcons.plate as on the TV: so the preview shows a mark on a transparent background.
+     * through the same icon loader as on the TV, so the preview shows a mark on a transparent background.
      */
-    private fun plateIcon(label: String, color: Int) = dev.veil.launcher.data.AppIcons.plate(
-        android.graphics.drawable.AdaptiveIconDrawable(
-            android.graphics.drawable.ColorDrawable(0xFF101010.toInt()),
+    private fun plateIcon(label: String, color: Int) = AppIcons.load(
+        AdaptiveIconDrawable(
+            ColorDrawable(0xFF101010.toInt()),
             android.graphics.drawable.BitmapDrawable(context.resources, Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888).also { b ->
                 val c = Canvas(b)
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
@@ -185,7 +190,7 @@ class PreviewShots {
                 })
             }),
         ),
-    ).asImageBitmap()
+    )
 
     /** Placeholder app icon: a coloured disc with the app's initial. */
     private fun icon(label: String, color: Int) = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { b ->
@@ -230,7 +235,78 @@ class PreviewShots {
         File(outDir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun dockCutoutClearsLegacyPlateCornersAndKeepsInk() {
+        val blue = 0xff268bdd.toInt()
+        val navy = 0xff172133.toInt()
+        for ((background, ink) in listOf(-1 to blue, navy to -1)) {
+            val tile = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(tile)
+            canvas.drawColor(background)
+            canvas.drawCircle(48f, 48f, 20f, Paint().apply { color = ink })
+            val drawable = BitmapDrawable(context.resources, tile)
+            val cutout = AppIcons.load(drawable).image(DockMarkStyle.Cutout, false)!!.asAndroidBitmap()
+            assertEquals("tile corner", 0, cutout.getPixel(0, 0))
+            assertEquals("mark centre", ink, cutout.getPixel(cutout.width / 2, cutout.height / 2))
+        }
+    }
+
     @Test fun home() = shoot("home", newState())
+
+    private fun dockMarksShot(style: DockMarkStyle) {
+        val state = newState()
+        val backgrounds = listOf(0xfffafafa, 0xff15213a, 0xffcf263b)
+        val inks = listOf(0xff1672b9, 0xffc5dcff, 0xffffffff)
+        state.apps = state.apps.mapIndexed { index, app ->
+            if (index >= backgrounds.size) return@mapIndexed app
+            val tile = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(tile)
+            canvas.drawColor(backgrounds[index].toInt())
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inks[index].toInt() }
+            when (index) {
+                0 -> {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 6f
+                    canvas.drawRoundRect(17f, 25f, 79f, 66f, 4f, 4f, paint)
+                    canvas.drawLine(33f, 74f, 63f, 74f, paint)
+                }
+                1 -> {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 9f
+                    canvas.drawPath(android.graphics.Path().apply {
+                        moveTo(28f, 70f); lineTo(28f, 28f); lineTo(68f, 68f); lineTo(68f, 26f)
+                    }, paint)
+                }
+                else -> canvas.drawPath(android.graphics.Path().apply {
+                    moveTo(32f, 22f); lineTo(72f, 48f); lineTo(32f, 74f); close()
+                }, paint)
+            }
+            app.copy(icon = AppIcons.load(BitmapDrawable(context.resources, tile)))
+        }
+        repeat(style.ordinal) { state.cycleDockMarks() }
+        assertEquals(style, state.dockMarks)
+        assertEquals(style, LauncherState(context, CoroutineScope(SupervisorJob() + Dispatchers.Main)).dockMarks)
+        shoot("dock-" + style.name.lowercase(), state)
+    }
+
+    @Test fun dockBoneUsesAdaptiveMonochromeUntilFocused() {
+        val blue = 0xff268bdd.toInt()
+        fun disc(x: Float, color: Int) = BitmapDrawable(context.resources,
+            Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { bitmap ->
+                Canvas(bitmap).drawCircle(x, 48f, 10f, Paint().apply { this.color = color })
+            },
+        )
+        val icon = AppIcons.load(AdaptiveIconDrawable(ColorDrawable(-1), disc(36f, blue), disc(60f, -1)))
+        val mono = icon.image(DockMarkStyle.Bone, false)!!.asAndroidBitmap()
+        val focused = icon.image(DockMarkStyle.Bone, true)!!.asAndroidBitmap()
+        assertEquals(0, mono.getPixel(50, 80))
+        assertEquals(-1, mono.getPixel(110, 80))
+        assertEquals(blue, focused.getPixel(50, 80))
+        assertEquals(0, focused.getPixel(110, 80))
+    }
+
+    @Test fun dockPlates() = dockMarksShot(DockMarkStyle.Plates)
+    @Test fun dockCutout() = dockMarksShot(DockMarkStyle.Cutout)
+    @Test fun dockBone() = dockMarksShot(DockMarkStyle.Bone)
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun homeBackdropFollowsContinueWatchingFocus() {
@@ -355,7 +431,7 @@ class PreviewShots {
         val settings = mapOf(
             "Wallpaper" to listOf("Change photo every", "Picture depth", "Film grain", "While music plays"),
             "Ambient" to listOf("Starts after", "With music"),
-            "Look" to listOf("Theme", "Colours from the photo", "Netflix button", "Interface sounds", "Seasonal touches", "Ad-blocking pill"),
+            "Look" to listOf("Theme", "Dock marks", "Colours from the photo", "Netflix button", "Interface sounds", "Seasonal touches", "Ad-blocking pill"),
             "Game day" to listOf("Dodgers", "Lakers", "Raiders", "Team wallpapers", "Team visualizer", "Watch games in", "Alert delay"),
             "Weather" to listOf("Weather"),
             "Visualizer" to listOf("Visualizer settings"),

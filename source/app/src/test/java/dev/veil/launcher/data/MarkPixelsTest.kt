@@ -1,0 +1,58 @@
+package dev.veil.launcher.data
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class MarkPixelsTest {
+    private val white = -1
+    private val navy = 0xff172133.toInt()
+    private val blue = 0xff268bdd.toInt()
+    private val bone = 0xffede7da.toInt()
+
+    private fun tile(background: Int, mark: Int) = IntArray(81) { i ->
+        if (i / 9 in 2..6 && i % 9 in 2..6) mark else background
+    }
+
+    @Test fun whiteAndDarkPlatesLeaveOnlyTheirColoredMarks() {
+        for ((background, ink) in listOf(white to blue, navy to white)) {
+            val result = MarkPixels.cutout(tile(background, ink), 9)!!
+            assertArrayEquals(tile(0, ink), result)
+            assertArrayEquals(result, MarkPixels.readable(result, bone))
+        }
+    }
+
+    @Test fun faintAndDarkMarksLiftToBone() {
+        for ((background, ink) in listOf(0xff000000.toInt() to 0xff111111.toInt(), white to 0x20707070)) {
+            val mark = MarkPixels.cutout(tile(background, ink), 9)!!
+            assertArrayEquals(tile(0, bone), MarkPixels.readable(mark, bone))
+            assertEquals(ink, mark[40])
+        }
+    }
+
+    @Test fun roundedBackingKeepsTheAppArtwork() {
+        val plate = tile(navy, blue)
+        for (i in plate.indices) {
+            val x = i % 9
+            val y = i / 9
+            if ((x == 0 || x == 8) && y !in 3..5 || (y == 0 || y == 8) && x !in 3..5) plate[i] = 0
+        }
+        assertArrayEquals(tile(0, blue), MarkPixels.cutout(plate, 9))
+    }
+
+    @Test fun fullBleedPictureWithoutAMarkFallsBackToTheAppInitial() {
+        val picture = IntArray(81) { index -> if (index % 2 == 0) blue else white }
+        assertNull(MarkPixels.cutout(picture, 9))
+        assertNull(MarkPixels.cutout(IntArray(81) { navy }, 9))
+    }
+
+    @Test fun nearSolidBackingAlsoClearsInsideAnOutlinedMark() {
+        val pixels = tile(white, blue)
+        pixels[0] = 0xfff9faf7.toInt()
+        pixels[40] = white
+        pixels[41] = navy
+        val result = MarkPixels.cutout(pixels, 9)!!
+        assertEquals(0, result[0])
+        assertEquals(0, result[40])
+        assertEquals(navy, result[41])
+    }
+}
