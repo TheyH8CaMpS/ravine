@@ -73,15 +73,20 @@ class ScoresState internal constructor(
     fun staleSince(now: Long): Long? = lastGoodAt?.takeIf { now - it > LIVE_SCORE_MAX_AGE_MS }
     fun asOfLabel(now: Long, format: (Long) -> String): String? = staleSince(now)?.let { "As of ${format(it)}" }
 
-    /** Tabs: Your teams, each league playing today, Notable (when Courtside has lines), Standings. */
+    /** Show a league or the shared More tab only when it has games. */
     val tabs: List<String> get() =
         listOf(YOURS) +
-            CourtsideScores.LEAGUE_ORDER.filter { l -> games.any { it.league == l } } +
+            CourtsideScores.LEAGUE_ORDER.filter { l -> l !in MORE_LEAGUES && games.any { it.league == l } } +
+            (if (games.any { it.league in MORE_LEAGUES }) listOf(MORE) else emptyList()) +
             (if (notable.isNotEmpty()) listOf(NOTABLE) else emptyList()) +
             STANDINGS
     var tab by mutableStateOf(YOURS)
 
-    fun gamesFor(tab: String): List<Score> = if (tab == YOURS) games.filter { it.favorite } else games.filter { it.league == tab }
+    fun gamesFor(tab: String): List<Score> = when (tab) {
+        YOURS -> games.filter { it.favorite }
+        MORE -> games.filter { it.league in MORE_LEAGUES }
+        else -> games.filter { it.league == tab }
+    }
 
     /** The game page, while one is open. */
     var game by mutableStateOf<Score?>(null)
@@ -275,6 +280,8 @@ class ScoresState internal constructor(
     }
 
     companion object {
+        const val MORE = "More"
+        private val MORE_LEAGUES = setOf("NHL", "EPL", "MLS")
         const val YOURS = "Your teams"
         const val STANDINGS = "Standings"
         const val NOTABLE = "Notable"

@@ -1,7 +1,11 @@
 package dev.veil.launcher.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +25,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -147,6 +152,7 @@ private const val SCORE_LOAD_FAILED = "Couldn't load. Press OK to retry"
 
 // ---- The list ---------------------------------------------------------------------------------------------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: LauncherState, s: ScoresState, now: Long, stale: Boolean) {
     val context = LocalContext.current
@@ -167,9 +173,18 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: Laun
         val i = (tabs.indexOf(s.tab) + delta).coerceIn(0, tabs.lastIndex)
         if (tabs[i] != s.tab) { Sfx.move(1.05f); s.selectTab(tabs[i]) }
     }
-    Row(Modifier.padding(top = 11.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        tabs.forEach { t -> Tab(if (t == ScoresState.YOURS || t == ScoresState.STANDINGS || t == ScoresState.NOTABLE) t else CourtsideScores.leagueLabel(t), t == s.tab) }
+    val selectedTab = remember { BringIntoViewRequester() }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 11.dp, bottom = 2.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        tabs.forEach { t ->
+            val selected = t == s.tab
+            val modifier = if (selected) Modifier.bringIntoViewRequester(selectedTab) else Modifier
+            Tab(CourtsideScores.leagueLabel(t), selected, modifier)
+        }
     }
+    LaunchedEffect(s.tab, tabs) { selectedTab.bringIntoView() }
     val rowKeys = Modifier.onPreviewKeyEvent {
         if (it.type != KeyEventType.KeyDown) false
         else when (it.key) { Key.DirectionLeft -> { step(-1); true }; Key.DirectionRight -> { step(1); true }; else -> false }
@@ -185,15 +200,13 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: Laun
             "Later today" to games.filter { !it.live && !it.final }.sortedBy { it.startMs },
             "Final" to games.filter { it.final },
         ).filter { it.second.isNotEmpty() }
-        val list = rememberLazyListState()
+        val list = key(s.tab) { rememberLazyListState() }
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            var first = true
             sections.forEachIndexed { i, (name, gs) ->
                 item(key = "h-$name") { Section(name) }
-                items(gs, key = { it.id }) { g ->
-                    val m = if (first) Modifier.focusRequester(firstRow) else Modifier
-                    first = false
-                    GameRow(g, context, m.then(rowKeys), stale) { Sfx.open(); s.openGame(g) }
+                itemsIndexed(gs, key = { _, g -> g.id }) { index, g ->
+                    val m = if (i == 0 && index == 0) Modifier.focusRequester(firstRow) else Modifier
+                    GameRow(g, context, m.then(rowKeys), stale, showLeague = s.tab == ScoresState.MORE) { Sfx.open(); s.openGame(g) }
                 }
             }
             if (sections.isEmpty()) item {
@@ -221,9 +234,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: Laun
 }
 
 @Composable
-private fun Tab(label: String, selected: Boolean) {
-    Column(Modifier.padding(horizontal = 7.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, color = if (selected) Veil.Text else Dim)
+private fun Tab(label: String, selected: Boolean, modifier: Modifier) {
+    Column(modifier.padding(horizontal = 7.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, maxLines = 1, softWrap = false, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, color = if (selected) Veil.Text else Dim)
         Box(Modifier.padding(top = 2.dp).width(14.dp).height(1.dp).background(if (selected) Veil.Accent else Color.Transparent))
     }
 }
@@ -245,7 +258,7 @@ private fun NoteRow(text: String, modifier: Modifier, onClick: () -> Unit = {}) 
 }
 
 @Composable
-private fun GameRow(g: Score, context: android.content.Context, modifier: Modifier, stale: Boolean, onClick: () -> Unit) {
+private fun GameRow(g: Score, context: android.content.Context, modifier: Modifier, stale: Boolean, showLeague: Boolean, onClick: () -> Unit) {
     val colors = CourtsideScores.rowColors(g, stale)
     val live = g.showsLive(stale)
     Surface(
@@ -292,6 +305,7 @@ private fun GameRow(g: Score, context: android.content.Context, modifier: Modifi
                 }
             }
             Column(Modifier.width(92.dp), horizontalAlignment = Alignment.End) {
+                if (showLeague) Text(CourtsideScores.leagueLabel(g.league), fontSize = 7.sp, color = Dim, maxLines = 1)
                 Text(
                     statusText(context, g), fontSize = 7.sp, fontWeight = FontWeight.Bold,
                     color = if (live) Live else Veil.Text, maxLines = 1,
