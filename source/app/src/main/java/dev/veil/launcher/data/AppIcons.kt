@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
@@ -39,14 +40,23 @@ object AppIcons {
         val plateImage = plate.asImageBitmap()
         return AppIcon(plateImage) {
             val adaptive = drawable as? AdaptiveIconDrawable
-            val source = adaptive?.foreground?.let { layer(it, SIZE) } ?: plate
-            val original = source.pixels()
-            val mark = MarkPixels.cutout(original, SIZE)
-            val color = if (source === plate && mark === original) plateImage else mark?.asIcon()
+            // An adaptive plate may include a rounded backing drawn by Ravine. Inspect only the original layers.
+            val source = if (adaptive == null) plate else (adaptive.foreground ?: adaptive.background)?.let { layer(it, SIZE) }
+            val original = source?.pixels()
+            val dropBackground = adaptive?.foreground != null && adaptive.background?.let(::isSolidLayer) == true
+            val mark = original?.let { pixels ->
+                if (dropBackground) pixels.takeIf { it.any { p -> p ushr 24 != 0 } }
+                else MarkPixels.cutout(pixels, SIZE)
+            }
+            val color = when {
+                mark == null -> null
+                mark === original && (source === plate || plate.sameAs(source)) -> plateImage
+                else -> mark.asIcon()
+            }
             val tint = Veil.Text.toArgb()
             val readable = when {
                 mark == null -> null
-                mark === original -> plateImage
+                mark === original && !dropBackground -> plateImage
                 else -> MarkPixels.readable(mark, tint).let { if (it === mark) color else it.asIcon() }
             }
             val mono = if (Build.VERSION.SDK_INT >= 33) adaptive?.monochrome?.let { drawable ->
@@ -55,8 +65,15 @@ object AppIcons {
                 mask.takeIf { clear in (SIZE * SIZE / 20) until SIZE * SIZE }
             } else null
             val bone = mono?.asImageBitmap() ?: mark?.let { MarkPixels.bone(it, tint).asIcon() }
-            DockArtwork(color, readable, bone)
+            DockArtwork(if (dropBackground) readable else color, readable, bone)
         }
+    }
+
+    private fun isSolidLayer(background: Drawable): Boolean {
+        if (background is ColorDrawable) return background.alpha != 0
+        val pixels = layer(background, SIZE).pixels()
+        val first = pixels.first()
+        return first ushr 24 != 0 && pixels.all { it == first }
     }
 
     private fun Bitmap.pixels(): IntArray {

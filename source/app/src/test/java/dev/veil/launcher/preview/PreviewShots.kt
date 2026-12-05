@@ -13,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
@@ -308,13 +309,86 @@ class PreviewShots {
         assertEquals(0, focused.getPixel(110, 80))
     }
 
+    /** A small outlined screen on its own layer. Plates keeps the backing because the glyph covers so little. */
+    private fun adaptiveTv(ink: Int, background: Drawable): AdaptiveIconDrawable {
+        val foreground = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(foreground)
+        val paint = Paint().apply { color = ink }
+        canvas.drawRect(40f, 43f, 56f, 53f, paint)
+        paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+        canvas.drawRect(42f, 45f, 54f, 51f, paint)
+        paint.xfermode = null
+        canvas.drawRect(44f, 54f, 52f, 56f, paint)
+        return AdaptiveIconDrawable(background, BitmapDrawable(context.resources, foreground))
+    }
+
+    @Test fun dockDropsSolidAdaptiveTvBackgroundAndLiftsDarkInk() {
+        val blue = 0xff268bdd.toInt()
+        val bone = 0xffede7da.toInt()
+        val solidBitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).apply { eraseColor(blue) }
+        for (background in listOf(ColorDrawable(blue), BitmapDrawable(context.resources, solidBitmap))) {
+            for (ink in listOf(-1, 0xff191919.toInt())) {
+                val icon = AppIcons.load(adaptiveTv(ink, background))
+                fun image(style: DockMarkStyle) = requireNotNull(icon.image(style, false)).asAndroidBitmap()
+                val plate = image(DockMarkStyle.Plates)
+                assertEquals("backing beside TV", blue, plate.getPixel(20, 80))
+                assertEquals("foreground stroke", ink, plate.getPixel(80, 70))
+                for (style in listOf(DockMarkStyle.Cutout, DockMarkStyle.Bone)) {
+                    val result = image(style)
+                    assertEquals("$style outside TV", 0, result.getPixel(20, 80))
+                    assertEquals("$style inside TV", 0, result.getPixel(80, 80))
+                    assertEquals("$style TV stroke for ${ink.toUInt().toString(16)} on ${background.javaClass.simpleName}",
+                        if (style == DockMarkStyle.Cutout && ink == -1) ink else bone,
+                        result.getPixel(80, 70))
+                }
+                val focused = requireNotNull(icon.image(DockMarkStyle.Bone, true)).asAndroidBitmap()
+                assertEquals("focused backing", 0, focused.getPixel(20, 80))
+                assertEquals("focused TV stroke", if (ink == -1) ink else bone, focused.getPixel(80, 70))
+            }
+        }
+    }
+
+    @Test fun dockKeepsAnIllustratedAdaptiveBackground() {
+        val artwork = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(artwork)
+        canvas.drawColor(0xff268bdd.toInt())
+        canvas.drawCircle(34f, 48f, 4f, Paint().apply { color = -1 })
+        val icon = AppIcons.load(adaptiveTv(-1, BitmapDrawable(context.resources, artwork)))
+        val plate = requireNotNull(icon.image(DockMarkStyle.Plates, false)).asAndroidBitmap()
+        assertTrue(plate.sameAs(requireNotNull(icon.image(DockMarkStyle.Cutout, false)).asAndroidBitmap()))
+    }
+
+    @Test fun dockKeepsAllFourFloatingAdaptiveMarksIdenticalToPlates() {
+        for (fixture in DockIconFixture.entries) {
+            val bitmap = Bitmap.createBitmap(fixture.pixels(), DockIconFixture.SIZE, DockIconFixture.SIZE,
+                Bitmap.Config.ARGB_8888)
+            val foreground = android.graphics.drawable.InsetDrawable(BitmapDrawable(context.resources, bitmap), 0.25f)
+            val icon = AppIcons.load(AdaptiveIconDrawable(ColorDrawable(0xff268bdd.toInt()), foreground))
+            val plate = requireNotNull(icon.image(DockMarkStyle.Plates, false))
+            assertEquals(fixture.name, 0, plate.asAndroidBitmap().getPixel(2, 80))
+            // The dock mutes an unfocused plate, so Cutout must reuse the same image as well as its pixels.
+            assertTrue(fixture.name, plate === icon.image(DockMarkStyle.Cutout, false))
+        }
+    }
+
+    @Test fun dockTestsTheRawCanvasOfABackgroundOnlyAdaptiveIcon() {
+        val tile = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(tile)
+        canvas.drawColor(0xff268bdd.toInt())
+        canvas.drawCircle(48f, 48f, 8f, Paint().apply { color = -1 })
+        val icon = AppIcons.load(AdaptiveIconDrawable(BitmapDrawable(context.resources, tile), null))
+        val cutout = requireNotNull(icon.image(DockMarkStyle.Cutout, false)).asAndroidBitmap()
+        assertEquals("backing", 0, cutout.getPixel(20, 80))
+        assertEquals("glyph", -1, cutout.getPixel(80, 80))
+    }
+
     @Test fun dockPlates() = dockMarksShot(DockMarkStyle.Plates)
     @Test fun dockCutout() = dockMarksShot(DockMarkStyle.Cutout)
     @Test fun dockBone() = dockMarksShot(DockMarkStyle.Bone)
 
     private fun dockDetailShot(style: DockMarkStyle) {
         val state = newState()
-        // Leave focus on the first app so all four fixtures show their unfocused treatment.
+        // Leave focus on the first app so the fixtures show their unfocused treatment.
         state.apps = state.apps.mapIndexed { i, app ->
             val fixture = DockIconFixture.entries.getOrNull(i - 1) ?: return@mapIndexed app
             val bitmap = Bitmap.createBitmap(fixture.pixels(), DockIconFixture.SIZE, DockIconFixture.SIZE,
@@ -325,6 +399,9 @@ class PreviewShots {
             assertTrue(fixture.name, plate.sameAs(cutout))
             app.copy(label = fixture.name, icon = icon)
         }
+        val tv = AppEntry("fixture.tv", "TV", null, AppIcons.load(adaptiveTv(-1, ColorDrawable(0xff268bdd.toInt()))), Intent())
+        state.apps += tv
+        state.pin(tv)
         repeat(style.ordinal) { state.cycleDockMarks() }
         shoot("dock-details-" + style.name.lowercase(), state)
     }

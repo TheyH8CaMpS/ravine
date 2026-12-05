@@ -44,12 +44,13 @@ internal object MarkPixels {
             coverage[rgb] = (coverage[rgb] ?: 0) + alpha
         }
         val body = coverage.maxByOrNull { it.value }?.key ?: return mark
-        val contrast = coverage.keys.maxOf { distance(it, body) }
+        // A nearly transparent edge can have very different RGB after bitmap scaling.
+        val contrast = mark.maxOf { distance(it, body) * (it ushr 24) / peak }
         return IntArray(mark.size) { i ->
             val p = mark[i]
             val alpha = p ushr 24
             // A flat glyph keeps its full coverage. On a multicolour mark, reserve brighter ink for detail.
-            val ink = if (contrast <= 12) 255 else 136 + 119 * distance(p, body) / contrast
+            val ink = if (contrast <= 12) 255 else 136 + 119 * minOf(distance(p, body), contrast) / contrast
             if (alpha == 0) 0 else ((alpha * ink / peak) shl 24) or (tint and 0x00ffffff)
         }
     }

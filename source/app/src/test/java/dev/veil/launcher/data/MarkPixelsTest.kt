@@ -69,6 +69,13 @@ class MarkPixelsTest {
             MarkPixels.bone(intArrayOf(0, ink or (128 shl 24), ink or (255 shl 24)), bone))
     }
 
+    @Test fun nearlyTransparentEdgeDoesNotDimTheWholeTvGlyph() {
+        val mark = intArrayOf(0x02000000, 0xff191919.toInt(), 0xff191919.toInt())
+        val result = MarkPixels.bone(mark, bone)
+        assertEquals(2, result[0] ushr 24)
+        assertEquals(bone, result[1])
+    }
+
     @Test fun fullBleedPictureWithoutAMarkFallsBackToTheAppInitial() {
         val picture = IntArray(81) { index -> if (index % 2 == 0) blue else white }
         assertNull(MarkPixels.cutout(picture, 9))
