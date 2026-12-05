@@ -357,6 +357,7 @@ private fun SectionSettings(
         }
         MenuSection.Look -> {
             IndexRow("Theme", ThemeState.current.name, modifier = first, swatch = ThemeState.current.accent, onClick = state::cycleTheme)
+            IndexRow("Icon pack", state.iconPackLabel, onClick = state::cycleIconPack)
             IndexRow("Dock marks", state.dockMarks.name, onClick = state::cycleDockMarks)
             IndexRow("Colours from the photo", onOff(state.artColors), onClick = state::toggleArtColors)
             IndexRow("Netflix button", state.remote.label, onClick = state.remote::cycle)

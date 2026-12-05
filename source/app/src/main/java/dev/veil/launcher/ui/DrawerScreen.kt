@@ -103,7 +103,7 @@ private fun AppTile(app: AppEntry, style: DockMarkStyle, pinned: Boolean, onClic
     ) {
         Box(Modifier.fillMaxSize().glassGlint(glass)) {
             val banner = app.banner
-            if (banner != null) {
+            if (banner != null && app.packIcon == null) {
                 Image(banner, contentDescription = app.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

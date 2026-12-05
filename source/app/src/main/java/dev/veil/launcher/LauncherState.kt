@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import dev.veil.launcher.data.AppEntry
 import dev.veil.launcher.data.DockMarkStyle
 import dev.veil.launcher.data.Apps
+import dev.veil.launcher.data.IconPack
+import dev.veil.launcher.data.IconPacks
 import dev.veil.launcher.data.ContinueWatching
 import dev.veil.launcher.data.NextDnsStats
 import dev.veil.launcher.data.NowPlaying
@@ -82,6 +84,23 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
             ?: DockMarkStyle.Plates,
     )
         private set
+
+    private val iconPacks = IconPacks()
+    private var packs by mutableStateOf(emptyList<IconPack>())
+    private var packPackage by mutableStateOf(prefs.getString("icon_pack", null))
+    private var appsRefresh: Job? = null
+    val iconPackLabel: String get() = packs.find { it.pkg == packPackage }?.label ?: "None"
+
+    private fun selectPack(pkg: String?) {
+        packPackage = pkg
+        prefs.edit().putString("icon_pack", pkg).apply()
+    }
+
+    fun cycleIconPack() {
+        val next = packs.indexOfFirst { it.pkg == packPackage } + 1
+        selectPack(packs.getOrNull(next)?.pkg)
+        refreshApps()
+    }
 
     fun cycleDockMarks() {
         dockMarks = DockMarkStyle.entries[(dockMarks.ordinal + 1) % DockMarkStyle.entries.size]
@@ -328,8 +347,20 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     }
 
     fun refreshApps() {
-        scope.launch {
-            apps = withContext(Dispatchers.IO) { runCatching { Apps.load(context) }.getOrDefault(apps) }
+        appsRefresh?.cancel()
+        val selected = packPackage
+        appsRefresh = scope.launch {
+            val (installed, entries) = withContext(Dispatchers.IO) {
+                runCatching {
+                    val pm = context.packageManager
+                    val installed = iconPacks.installed(pm)
+                    val pack = installed.find { it.pkg == selected }
+                    installed to iconPacks.apply(pm, pack, Apps.load(context))
+                }.getOrNull()
+            } ?: return@launch
+            packs = installed
+            apps = entries
+            if (selected != null && installed.none { it.pkg == selected }) selectPack(null)
         }
     }
 

@@ -1,0 +1,12 @@
+<resources>
+    <item component="ComponentInfo{fixture.player/.Phone}" drawable="phone_mark"/>
+    <item component="ComponentInfo{fixture.player/fixture.player.TV}" drawable="wide_mark"/>
+    <item component="ComponentInfo{fixture.numeric/.TV}" drawable="_2player"/>
+    <item component="ComponentInfo{fixture.blank/.TV}"/>
+    <item component="ComponentInfo{fixture.broken/.TV" drawable="bad"/>
+    <item component="ComponentInfo{fixture.empty/}" drawable="bad"/>
+    <item component="ComponentInfo{fixture.extra/.TV/another}" drawable="bad"/>
+    <item drawable="bad"/>
+    <item component="ComponentInfo{fixture.invalid/.TV}" drawable=" "/>
+    <calendar component="ComponentInfo{fixture.calendar/.TV}" drawable="bad"/>
+</resources>
