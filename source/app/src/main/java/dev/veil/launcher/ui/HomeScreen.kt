@@ -410,7 +410,7 @@ private fun WatchPill(item: WatchItem, compact: Boolean, onClick: () -> Unit, on
         if (compact) {
             Text(
                 item.title, modifier = Modifier.widthIn(max = 104.dp), fontSize = 11.sp,
-                lineHeight = 13.sp, fontWeight = FontWeight.Bold,
+                lineHeight = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         } else {
             Column(Modifier.widthIn(max = 140.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
