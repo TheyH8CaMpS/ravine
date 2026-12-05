@@ -1,5 +1,6 @@
 package dev.veil.launcher.state
 
+import dev.veil.launcher.fullScoresSlate
 import dev.veil.launcher.data.CourtsideScores
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -260,6 +261,26 @@ class ScoresStateTest {
         waitUntil { s.notable.isNotEmpty() }
         assertEquals("Today", s.notableLabel)
         assertEquals(1, asked.count { it.startsWith("/api/tv/notable") })
+    }
+
+    @Test fun fullSlateGroupsOnlyTheMoreLeaguesAndKeepsTheirFavorites() {
+        fun slate(leagues: List<String>): ScoresState {
+            val s = ScoresState(
+                CoroutineScope(Dispatchers.Unconfined),
+                fetcher = { if (it.startsWith("/api/tv/notable")) line else fullScoresSlate(leagues) },
+                configured = { true }, cache = ScoresCache(File(tmp.newFolder(), "scores.json")), today = { today },
+            )
+            s.show()
+            waitUntil { s.games.size == leagues.size && s.notable.isNotEmpty() }
+            return s
+        }
+        val full = slate(CourtsideScores.LEAGUE_ORDER)
+        val primary = listOf("NFL", "NBA", "NCAAF", "MLB", "WNBA", "UFC")
+        assertEquals(listOf(ScoresState.YOURS) + primary + listOf("More", ScoresState.NOTABLE, ScoresState.STANDINGS), full.tabs)
+        assertEquals(listOf("NHL", "EPL", "MLS"), full.gamesFor("More").map { it.league })
+        assertEquals(listOf("NFL", "NBA", "NHL"), full.gamesFor(ScoresState.YOURS).map { it.league })
+        assertFalse("More" in slate(primary).tabs)
+        assertEquals(listOf(ScoresState.YOURS, "More", ScoresState.NOTABLE, ScoresState.STANDINGS), slate(listOf("EPL")).tabs)
     }
 
     @Test fun noNotableTabWithoutLines() {

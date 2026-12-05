@@ -42,6 +42,7 @@ import coil.request.ImageResult
 import coil.request.SuccessResult
 import coil.size.Precision
 import coil.size.Size
+import dev.veil.launcher.fullScoresSlate
 import dev.veil.launcher.LauncherState
 import dev.veil.launcher.Screen
 import dev.veil.launcher.data.AppEntry
@@ -544,18 +545,68 @@ class PreviewShots {
 
     private fun scoresState(
         detail: String = gameJson,
+        board: String = scoresJson,
         standings: Map<String, String> = mapOf("NFL" to standingsJson),
     ): LauncherState = newState().also { s ->
         s.scores.forceAvailable = true
         s.scores.fetcher = { path ->
             when {
-                path.startsWith("/api/tv/scores") -> scoresJson
+                path.startsWith("/api/tv/scores") -> board
                 path.startsWith("/api/tv/game") -> detail
                 path.startsWith("/api/tv/standings") -> standings[path.substringAfter("league=")]
                 path.startsWith("/api/tv/notable") -> notableJson
                 else -> null
             }
         }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun scoresFullSlate() {
+        val state = scoresState(board = fullScoresSlate())
+        shoot("scores-full-slate", state) { it.scores.show() }
+        val scores = state.scores
+        val labels = scores.tabs
+        assertEquals("Your teams", labels.first())
+        assertEquals("Standings", labels.last())
+
+        fun tabNode(tab: String) = compose.onNodeWithText(CourtsideScores.leagueLabel(tab), useUnmergedTree = true)
+        val firstLabel = tabNode(labels.first()).fetchSemanticsNode()
+        val header = compose.onNodeWithText("Live now", useUnmergedTree = true).fetchSemanticsNode()
+        val gap = header.boundsInRoot.top - firstLabel.boundsInRoot.bottom
+        assertTrue("First section sits directly under the tabs", gap in 0f..(2f * firstLabel.size.height))
+
+        fun checkTab(tab: String): SemanticsNodeInteraction {
+            assertEquals(tab, scores.tab)
+            val label = tabNode(tab).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals("Single-line label height: $tab", firstLabel.size.height, label.size.height)
+            assertEquals("Whole selected label is visible: $tab", label.size.width.toFloat(), label.boundsInRoot.width, 1f)
+            val rowText = when (tab) {
+                "Standings" -> "Broncos"
+                "Notable" -> scores.notable.first().name
+                else -> "North City"
+            }
+            if (tab == "More") {
+                for (league in listOf("NHL", "Premier League", "MLS")) {
+                    compose.onNodeWithText(league, useUnmergedTree = true).assertIsDisplayed()
+                }
+            }
+            val matches = compose.onAllNodes(hasClickAction() and hasAnyDescendant(hasText(rowText)), useUnmergedTree = true)
+            val rows = matches.fetchSemanticsNodes()
+            val top = rows.indices.minBy { rows[it].boundsInRoot.top }
+            return matches[top].assertIsFocused()
+        }
+
+        var row = checkTab(labels.first())
+        fun step(tab: String, key: Key) {
+            row.performKeyInput { pressKey(key) }
+            repeat(8) {
+                compose.mainClock.advanceTimeBy(100)
+                ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            row = checkTab(tab)
+        }
+        labels.drop(1).forEach { step(it, Key.DirectionRight) }
+        labels.asReversed().drop(1).forEach { step(it, Key.DirectionLeft) }
     }
 
     @Test fun scoresButton() = shoot("scores-button", scoresState())
