@@ -12,8 +12,15 @@ data class WallpaperRotation(
     val team: String?,
     val moment: String?,
 ) {
-    fun order(photos: List<Wallpaper>): List<Wallpaper> {
-        val teamPhotos = if (team == null) emptyList() else photos.filter { it.team == team }
+    fun order(photos: List<Wallpaper>, votes: Map<String, PhotoVote> = emptyMap()): List<Wallpaper> {
+        val available = photos.filter { votes[it.id] != PhotoVote.HIDE }
+        val moodScores = mutableMapOf<String, Int>()
+        for (photo in photos) {
+            val mood = photo.mood ?: continue
+            val vote = votes[photo.id] ?: continue
+            moodScores[mood] = moodScores.getOrDefault(mood, 0) + vote.weight
+        }
+        val teamPhotos = if (team == null) emptyList() else available.filter { it.team == team }
         val featured = when (moment) {
             "game" -> teamPhotos.filter { it.moment == "game" || it.moment == "any" }
             "pregame", "win" -> teamPhotos.filter { it.moment == moment }
@@ -28,14 +35,17 @@ data class WallpaperRotation(
                 else -> "winter"
             }
             val time = if (night) "night" else "day"
-            photos.filter { it.team == null && ("any" in it.seasons || season in it.seasons) &&
+            available.filter { it.team == null && ("any" in it.seasons || season in it.seasons) &&
                 (it.time == "any" || it.time == time) }
         }
         val random = Random(day.toEpochDay())
         val firstRecentDay = day.minusDays(13)
         // One exponential draw per photo gives a weighted shuffle without replacement.
         return eligible.map { photo ->
-            val weight = if (photo.added != null && photo.added in firstRecentDay..day) 3 else 1
+            val recency = if (photo.added != null && photo.added in firstRecentDay..day) 3 else 1
+            // Each net vote shifts the mood by 15%, capped at ±30%. The shuffle still draws each photo once.
+            val score = (moodScores[photo.mood] ?: 0).coerceIn(-2, 2)
+            val weight = recency * (1.0 + 0.15 * score)
             photo to -ln(1.0 - random.nextDouble()) / weight
         }.sortedBy { it.second }.map { it.first }
     }

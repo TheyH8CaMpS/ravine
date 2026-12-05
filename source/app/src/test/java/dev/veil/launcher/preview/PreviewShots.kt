@@ -397,6 +397,57 @@ class PreviewShots {
     }
 
     @OptIn(ExperimentalTestApi::class)
+    @Test fun wallpaperVotesPersistAndClearFromTheRemote() {
+        File(context.filesDir, "wallpapers.json").writeText(
+            """[{"id":"forest","title":"Fog in the valley","mood":"moody-green","url":"https://preview/wall.jpg"},
+                {"id":"ridge","title":"Mountain ridge","mood":"landscape","url":"https://preview/la.jpg"}]""",
+        )
+        val state = newState()
+        shoot("photo-votes-overview", state) { it.veilMenuOpen = true }
+        fun button(label: String) = compose.onNode(hasText(label) and hasClickAction())
+        fun key(label: String, key: Key) {
+            button(label).assertIsFocused().performKeyInput { pressKey(key) }
+            compose.mainClock.advanceTimeBy(150)
+        }
+        key("Next photo", Key.DirectionDown)
+        key("Wallpaper", Key.DirectionCenter)
+        val previous = requireNotNull(state.walls.current)
+        key("Next photo", Key.DirectionCenter)
+        val current = requireNotNull(state.walls.current)
+        assertNotEquals(previous, current)
+        button("More like this").assertIsDisplayed()
+        key("Next photo", Key.DirectionDown)
+        key("More like this", Key.DirectionCenter)
+        assertEquals(current, state.walls.current)
+        val restored = newState().walls
+        assertEquals(state.walls.order, restored.order)
+        assertEquals(current, restored.current)
+        compose.onNode(hasText("Photo votes") and hasText("1")).assertIsDisplayed()
+        capture("wallpaper-votes")
+
+        key("More like this", Key.DirectionDown)
+        key("Not this one", Key.DirectionCenter)
+        assertNotEquals(current, state.walls.current)
+        val export = File(context.getExternalFilesDir(null), "photo-votes.json")
+        val saved = org.json.JSONObject(export.readText())
+        assertEquals(setOf(current.id), saved.keys().asSequence().toSet())
+        assertEquals("hide", saved.getString(current.id!!))
+        assertFalse(current in newState().walls.order)
+
+        key("Not this one", Key.DirectionCenter)
+        assertNull(state.walls.current)
+        assertTrue(newState().walls.order.isEmpty())
+        compose.onNode(hasText("Photo votes") and hasText("2")).assertIsFocused()
+        key("Photo votes", Key.DirectionCenter)
+        compose.onNodeWithText("Press again to clear").assertIsDisplayed()
+        assertFalse(current in state.walls.order)
+        key("Photo votes", Key.DirectionCenter)
+        compose.onNode(hasText("Photo votes") and hasText("0")).assertIsDisplayed()
+        assertEquals(0, org.json.JSONObject(export.readText()).length())
+        assertTrue(current in newState().walls.order)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
     @Test fun menuLooks() {
         val state = newState()
         state.setTheme(Themes.default)
@@ -432,7 +483,7 @@ class PreviewShots {
         }
         button("Next photo").assertIsFocused()
         val settings = mapOf(
-            "Wallpaper" to listOf("Change photo every", "Picture depth", "Film grain", "While music plays"),
+            "Wallpaper" to listOf("Next photo", "Photo votes", "Change photo every", "Picture depth", "Film grain", "While music plays"),
             "Home" to listOf("Continue watching cards"),
             "Ambient" to listOf("Starts after", "With music"),
             "Look" to listOf("Theme", "Dock marks", "Colours from the photo", "Netflix button", "Interface sounds", "Seasonal touches", "Ad-blocking pill"),

@@ -64,6 +64,7 @@ import androidx.tv.material3.Text
 import dev.veil.launcher.BuildConfig
 import dev.veil.launcher.LauncherState
 import dev.veil.launcher.alerts.AlertEngine
+import dev.veil.launcher.data.PhotoVote
 import dev.veil.launcher.data.MyTeams
 import dev.veil.launcher.data.Updates
 import dev.veil.launcher.data.YakRewind
@@ -324,7 +325,25 @@ private fun SectionSettings(
 ) {
     when (section) {
         MenuSection.Wallpaper -> {
-            IndexRow("Change photo every", "${state.walls.rotateMinutes} min", modifier = first, onClick = state.walls::cycleRotateMinutes)
+            val walls = state.walls
+            val voteCountFocus = remember { FocusRequester() }
+            var confirmClear by remember(walls.votes) { mutableStateOf(false) }
+            IndexRow("Next photo", walls.current?.title, modifier = first, onClick = walls::next)
+            walls.current?.id?.let { id ->
+                IndexRow("More like this", if (walls.votes[id] == PhotoVote.MORE) "Liked" else null) { walls.vote(PhotoVote.MORE) }
+                IndexRow("Not this one") {
+                    walls.vote(PhotoVote.HIDE)
+                    if (walls.current?.id == null) voteCountFocus.requestFocus()
+                }
+            }
+            IndexRow("Photo votes", if (confirmClear) "Press again to clear" else walls.votes.size.toString(),
+                modifier = Modifier.focusRequester(voteCountFocus).onFocusChanged { if (!it.hasFocus) confirmClear = false }) {
+                if (confirmClear) {
+                    walls.clearVotes()
+                    confirmClear = false
+                } else if (walls.votes.isNotEmpty()) confirmClear = true
+            }
+            IndexRow("Change photo every", "${state.walls.rotateMinutes} min", onClick = state.walls::cycleRotateMinutes)
             IndexRow("Picture depth", PictureDepth.name(state.walls.pictureDepth), onClick = state.walls::cyclePictureDepth)
             IndexRow("Film grain", FilmGrain.name(state.walls.grainLevel), onClick = state.walls::cycleGrain)
             IndexRow("While music plays", MusicPoster.label(state.musicWallpaper), onClick = state::cycleMusicWallpaper)

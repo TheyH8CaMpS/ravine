@@ -81,6 +81,55 @@ class WallpaperRotationTest {
         assertTrue("fresh led on $recentFirst of 500 days", recentFirst in 330..420)
     }
 
+    @Test fun hiddenPhotosStayOutOfEveryFallbackUntilCleared() {
+        val forest = everyday.copy(id = "forest")
+        val stadium = pregame.copy(id = "stadium")
+        val feed = listOf(forest, stadium)
+        val rotation = WallpaperRotation.at(start.minusMinutes(30), listOf(game))
+        assertEquals(listOf(forest), rotation.order(feed, mapOf("stadium" to PhotoVote.HIDE)))
+        assertTrue(rotation.order(feed, mapOf("stadium" to PhotoVote.HIDE, "forest" to PhotoVote.HIDE)).isEmpty())
+        assertEquals(listOf(stadium), rotation.order(feed, emptyMap()))
+    }
+
+    @Test fun votesChangeMoodRankWithoutAddingTurns() {
+        val feed = listOf("moody-green", "moody-green", "landscape", "desert", "blue", "winter").mapIndexed { i, mood ->
+            everyday.copy(id = "photo-$i", mood = mood)
+        }
+        // Measure the other photo sharing the liked mood, not just the one that received the vote.
+        val sibling = feed[1]
+        var before = 0
+        var after = 0
+        repeat(500) { day ->
+            val rotation = WallpaperRotation.at(start.plusDays(day.toLong()), emptyList())
+            val liked = rotation.order(feed, mapOf("photo-0" to PhotoVote.MORE))
+            assertEquals(feed.size, liked.size)
+            assertEquals(feed.toSet(), liked.toSet())
+            before += rotation.order(feed).indexOf(sibling)
+            after += liked.indexOf(sibling)
+        }
+        assertTrue("liked mood ranks: $after vs $before", after < before)
+    }
+
+    @Test fun repeatedHidesLowerButNeverExcludeOtherPhotosOfTheMood() {
+        val hidden = (1..3).map { everyday.copy(id = "hidden-$it", mood = "desert") }
+        val dune = everyday.copy(id = "dune", mood = "desert")
+        val field = everyday.copy(id = "field", mood = "green")
+        val remaining = listOf(dune, field)
+        val votes = hidden.associate { it.id!! to PhotoVote.HIDE }
+        var neutralRank = 0
+        var votedRank = 0
+        repeat(500) { day ->
+            val rotation = WallpaperRotation.at(start.plusDays(day.toLong()), emptyList())
+            val cycle = rotation.order(remaining + hidden, votes)
+            assertEquals(remaining.toSet(), cycle.toSet())
+            assertEquals(remaining.size, cycle.size)
+            assertEquals(rotation.order(remaining + hidden.take(2), votes), cycle)
+            neutralRank += rotation.order(remaining).indexOf(dune)
+            votedRank += cycle.indexOf(dune)
+        }
+        assertTrue(votedRank > neutralRank)
+    }
+
     @Test fun legacyFeedRotatesWithoutInferringATeamFromLocation() {
         val legacy = Wallpapers.parse("""[
             {"location":"Dodgers","title":"A","url":"https://example.invalid/a"},

@@ -192,6 +192,16 @@ Useful logs: `adb logcat -s VeilViz VeilAudio AndroidRuntime`
 - `VeilAudio` logs beat-tracking stats every 5 s (bpm, how many hits landed on the beat).
 - `AndroidRuntime` shows crashes.
 
+### Read photo votes
+
+Open **Ravine → Wallpaper** to vote on the current photo. After the first vote, this command copies the JSON file from the TV.
+
+```sh
+adb pull /sdcard/Android/data/app.ravine.launcher/files/photo-votes.json ./photo-votes.json
+```
+
+Each key is a feed photo ID. Its value is `more` or `hide`. Press **Photo votes** twice to clear the file to `{}` and restore hidden photos.
+
 ---
 
 ## 6. Performance on this TV (it's likely slower than the TV Veil was built on)
