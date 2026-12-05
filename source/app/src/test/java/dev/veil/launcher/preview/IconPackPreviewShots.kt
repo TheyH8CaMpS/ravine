@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
@@ -38,7 +39,9 @@ import dev.veil.launcher.data.DockMarkStyle
 import dev.veil.launcher.data.Http
 import dev.veil.launcher.data.IconPacks
 import dev.veil.launcher.data.PackArtwork
+import dev.veil.launcher.data.trimPackIcon
 import dev.veil.launcher.ui.DrawerScreen
+import dev.veil.launcher.ui.AppPill
 import dev.veil.launcher.ui.AppMark
 import dev.veil.launcher.ui.Veil
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +83,27 @@ class IconPackPreviewShots {
         }
     }
 
+    @Test fun trimsPackCanvasBeforeSizingAndCaching() {
+        val source = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+        Canvas(source).drawRect(100f, 75f, 220f, 105f, Paint().apply { color = 0xff138fd2.toInt() })
+        val pack = PackArtwork(mapping()) { BitmapDrawable(context.resources, source) }
+        val entry = AppEntry("fixture.player", "Player", null, null, Intent())
+        val trimmed = requireNotNull(pack.applyTo(entry).packIcon)
+        assertTrue("trimmed width was ${trimmed.width}", trimmed.width in 120..124)
+        assertTrue("trimmed height was ${trimmed.height}", trimmed.height in 30..34)
+        assertSame(trimmed, pack.applyTo(entry).packIcon)
+    }
+
+    @Test fun faintEdgePixelsSurviveAndEmptyArtFallsBackToStock() {
+        val bitmap = Bitmap.createBitmap(19, 7, Bitmap.Config.ARGB_8888)
+        assertNull(trimPackIcon(BitmapDrawable(context.resources, bitmap)))
+        bitmap.setPixel(18, 6, 0x01000000)
+        val trimmed = requireNotNull(trimPackIcon(BitmapDrawable(context.resources, bitmap))).asAndroidBitmap()
+        assertEquals(2, trimmed.width)
+        assertEquals(2, trimmed.height)
+        assertEquals(1, trimmed.getPixel(1, 1) ushr 24)
+    }
+
     @Test fun dockFitsTransparentPackArtAndKeepsTheUnmappedMark() {
         val ink = 0xff138fd2.toInt()
         val bitmap = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
@@ -101,7 +125,8 @@ class IconPackPreviewShots {
         assertSame(missingDrawable, pack.applyTo(missingDrawable))
         assertEquals(2, loads)
         val image = requireNotNull(mapped.packIcon).asAndroidBitmap()
-        assertEquals(2 * image.height, image.width)
+        assertEquals(80, image.width)
+        assertEquals(22, image.height)
         assertEquals(0, image.getPixel(0, 0))
 
         val ground = Color(0xff231923)
@@ -126,14 +151,35 @@ class IconPackPreviewShots {
         for (tag in listOf("Plates", "Cutout", "Bone", "focused")) {
             val result = mark(tag)
             assertEquals("$tag above mark", ground.toArgb(), result.getPixel(result.width / 2, result.height / 3))
-            assertEquals("$tag reaches the left edge", if (tag == "Bone") Veil.Text.toArgb() else ink,
-                result.getPixel(1, result.height / 2))
+            assertEquals("$tag keeps small artwork at native size", ground.toArgb(), result.getPixel(0, result.height / 2))
+            assertEquals("$tag retains ink", if (tag == "Bone") Veil.Text.toArgb() else ink,
+                result.getPixel(3, result.height / 2))
         }
         val before = mark("fallback")
         assertNotEquals(ground.toArgb(), before.getPixel(before.width / 2, before.height / 2))
         compose.runOnIdle { fallback.value = uncovered }
         compose.runOnIdle { view.draw(Canvas(frame)) }
         assertTrue("unmapped app matches stock", before.sameAs(mark("fallback")))
+    }
+
+    @Test fun dockSlotTracksLogoWidthUpToTheCapAndNativePixelSize() {
+        fun entry(label: String, width: Int, height: Int): AppEntry {
+            val mark = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+            return AppEntry(label, label, null, null, Intent(), mark)
+        }
+        val entries = listOf(entry("square", 160, 160), entry("wide", 500, 100), entry("small", 100, 40))
+        compose.setContent {
+            Row {
+                entries.forEach {
+                    AppPill(it, DockMarkStyle.Plates, {}, null, Modifier.testTag(it.label))
+                }
+            }
+        }
+        fun slot(label: String) = compose.onNodeWithTag(label).fetchSemanticsNode().size.width
+        val density = context.resources.displayMetrics.density
+        val sidePadding = slot("square") - 33 * density
+        assertEquals(sidePadding + 33 * 2.6f * density, slot("wide").toFloat(), 1f)
+        assertEquals(sidePadding + 100, slot("small").toFloat(), 1f)
     }
 
     @Test fun drawerReplacesOnlyMappedBanners() {

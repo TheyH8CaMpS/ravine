@@ -4,7 +4,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.TypedValue
 import android.util.Xml
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -52,20 +56,55 @@ internal class PackArtwork(private val filter: AppFilter, private val drawable: 
         val component = app.launch.component
         val name = filter.lookup(component?.packageName ?: app.pkg, component?.className) ?: return app
         if (name !in icons) {
-            icons[name] = runCatching {
-                drawable(name)?.let { art ->
-                    val width = art.intrinsicWidth.takeIf { it > 0 } ?: AppIcons.SIZE
-                    val height = art.intrinsicHeight.takeIf { it > 0 } ?: AppIcons.SIZE
-                    val scale = AppIcons.SIZE.toDouble() / maxOf(width, height)
-                    art.toBitmap(
-                        (width * scale).roundToInt().coerceAtLeast(1),
-                        (height * scale).roundToInt().coerceAtLeast(1),
-                    ).asImageBitmap()
-                }
-            }.getOrNull()
+            icons[name] = runCatching { drawable(name)?.let(::trimPackIcon) }.getOrNull()
         }
         return icons[name]?.let { app.copy(packIcon = it) } ?: app
     }
+}
+
+// A 1080p drawer tile uses around 200 px for a wide logo. Keep headroom for focus and larger tiles.
+private const val MAX_PACK_EDGE = 512
+
+internal fun trimPackIcon(drawable: Drawable): ImageBitmap? {
+    val source = if (drawable is BitmapDrawable) {
+        val bitmap = drawable.bitmap
+        if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+        else bitmap
+    } else {
+        // Rasterize scalable artwork with room for the pack's margins before measuring its ink.
+        val w = drawable.intrinsicWidth.coerceAtLeast(1)
+        val h = drawable.intrinsicHeight.coerceAtLeast(1)
+        val scale = (MAX_PACK_EDGE * 2).toDouble() / maxOf(w, h)
+        drawable.toBitmap((w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1))
+    }
+
+    var trimmed = source
+    if (source.hasAlpha()) {
+        var left = source.width
+        var top = source.height
+        var right = -1
+        var bottom = -1
+        val row = IntArray(source.width)
+        for (y in 0 until source.height) {
+            source.getPixels(row, 0, row.size, 0, y, row.size, 1)
+            val first = row.indexOfFirst { it ushr 24 != 0 }
+            if (first < 0) continue
+            left = minOf(left, first)
+            right = maxOf(right, row.indexOfLast { it ushr 24 != 0 })
+            top = minOf(top, y)
+            bottom = y
+        }
+        if (right < 0) return null
+        // Retain one transparent pixel where available, including for artwork touching an edge.
+        val x = (left - 1).coerceAtLeast(0)
+        val y = (top - 1).coerceAtLeast(0)
+        trimmed = Bitmap.createBitmap(source, x, y, minOf(right + 2, source.width) - x, minOf(bottom + 2, source.height) - y)
+    }
+
+    val scale = MAX_PACK_EDGE.toDouble() / maxOf(trimmed.width, trimmed.height)
+    if (scale >= 1.0) return trimmed.asImageBitmap()
+    return Bitmap.createScaledBitmap(trimmed, (trimmed.width * scale).roundToInt().coerceAtLeast(1),
+        (trimmed.height * scale).roundToInt().coerceAtLeast(1), true).asImageBitmap()
 }
 
 internal data class IconPack(val pkg: String, val label: String, val updated: Long)
@@ -116,7 +155,15 @@ internal class IconPacks {
             AppFilter.parse(Xml.newPullParser().apply { setInput(input, null) })
         }
         return PackArtwork(filter) { name ->
-            res.getIdentifier(name, "drawable", pkg).takeIf { it != 0 }?.let { res.getDrawable(it, null) }
+            res.getIdentifier(name, "drawable", pkg).takeIf { it != 0 }?.let { id ->
+                val value = TypedValue()
+                res.getValue(id, value, true)
+                if (value.string?.endsWith(".xml") == false) {
+                    // Preserve source pixels even when the pack and the TV have different densities.
+                    val bitmap = BitmapFactory.decodeResource(res, id, BitmapFactory.Options().apply { inScaled = false })
+                    bitmap?.let { BitmapDrawable(res, it) }
+                } else res.getDrawable(id, null)
+            }
         }
     }
 }

@@ -53,6 +53,7 @@ import dev.veil.launcher.fullScoresSlate
 import dev.veil.launcher.LauncherState
 import dev.veil.launcher.Screen
 import dev.veil.launcher.data.AppEntry
+import dev.veil.launcher.data.trimPackIcon
 import dev.veil.launcher.data.AppIcons
 import dev.veil.launcher.data.DockIconFixture
 import dev.veil.launcher.data.DockMarkStyle
@@ -256,6 +257,61 @@ class PreviewShots {
     }
 
     @Test fun home() = shoot("home", newState())
+
+    private fun packPreviewState(): LauncherState {
+        fun fixture(wide: Boolean): BitmapDrawable {
+            val bitmap = Bitmap.createBitmap(480, 240, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            if (wide) {
+                paint.color = 0xfff3d996.toInt()
+                paint.textSize = 116f
+                paint.isFakeBoldText = true
+                canvas.drawText("Arc", 100f, 160f, paint)
+            } else {
+                paint.color = 0xff64ddcc.toInt()
+                canvas.drawRoundRect(190f, 70f, 290f, 170f, 24f, 24f, paint)
+                paint.color = 0xff143537.toInt()
+                canvas.drawCircle(240f, 120f, 25f, paint)
+            }
+            return BitmapDrawable(context.resources, bitmap)
+        }
+        val wide = trimPackIcon(fixture(true))
+        val square = trimPackIcon(fixture(false))
+        val stock = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(stock)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xffaf98ef.toInt() }
+        canvas.drawCircle(48f, 48f, 47f, paint)
+        paint.color = 0xff322749.toInt()
+        canvas.drawRect(28f, 44f, 68f, 52f, paint)
+        val native = AppIcons.load(BitmapDrawable(context.resources, stock))
+        return newState().also { state ->
+            state.apps = listOf(
+                AppEntry("fixture.arc", "Arc", null, native, Intent(), wide),
+                AppEntry("fixture.orbit", "Orbit", null, native, Intent(), square),
+                AppEntry("fixture.signal", "Signal", null, native, Intent()),
+            )
+            state.apps.forEach(state::pin)
+        }
+    }
+
+    @Test fun mixedPackDock() {
+        val state = packPreviewState()
+        val logo = compose.onNode(hasContentDescription("Arc") and hasClickAction())
+        shoot("pack-dock", state) { logo.performSemanticsAction(SemanticsActions.RequestFocus) }
+        logo.assertIsFocused()
+        compose.onNodeWithText("Arc").assertDoesNotExist()
+        compose.onNodeWithText("Orbit").assertExists()
+    }
+
+    @Test fun mixedPackDrawer() {
+        val state = packPreviewState().also { it.screen = Screen.DRAWER }
+        shoot("pack-drawer", state)
+        compose.onNode(hasContentDescription("Arc")).assertIsDisplayed()
+        compose.onNodeWithText("Arc").assertDoesNotExist()
+        compose.onNodeWithText("Orbit").assertIsDisplayed()
+        compose.onNodeWithText("Signal").assertIsDisplayed()
+    }
 
     private fun dockMarksShot(style: DockMarkStyle) {
         val state = newState()

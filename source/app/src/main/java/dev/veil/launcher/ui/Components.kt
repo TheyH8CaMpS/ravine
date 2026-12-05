@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -619,7 +620,11 @@ fun dimColor() = LocalContentColor.current.copy(alpha = 0.72f)
  */
 @Composable
 fun AppPill(app: AppEntry, style: DockMarkStyle, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier, moving: Boolean = false) {
-    DockItem(app.label, onClick, onLongClick, modifier, moving) { focused ->
+    val wideWidth = app.widePackLogo?.let { logo ->
+        val aspect = (logo.width.toFloat() / logo.height).coerceAtMost(2.6f)
+        with(LocalDensity.current) { minOf(DOCK_ICON * aspect, logo.width.toDp()) }
+    }
+    DockItem(app.label, onClick, onLongClick, modifier, moving, wideWidth) { focused ->
         if (style == DockMarkStyle.Plates && app.icon == null && app.packIcon == null) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(Veil.GlassStrong))
         } else {
@@ -637,7 +642,11 @@ internal fun AppMark(app: AppEntry, style: DockMarkStyle, focused: Boolean, modi
             app.packIcon == null && mutePlate && !focused && image === app.icon?.image(DockMarkStyle.Plates, false) -> MUTED
             else -> null
         }
-        Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier, colorFilter = tint)
+        Image(
+            image, contentDescription = app.label.takeIf { app.widePackLogo != null },
+            contentScale = if (app.packIcon == null) ContentScale.Fit else ContentScale.Inside,
+            modifier = modifier, colorFilter = tint,
+        )
     } else if (style != DockMarkStyle.Plates) {
         // A full-bleed picture without a separable mark gets a letter instead of another square.
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -673,9 +682,11 @@ private fun DockItem(
     onLongClick: (() -> Unit)?,
     modifier: Modifier,
     moving: Boolean = false,
+    wideWidth: Dp? = null,
     icon: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val iconWidth = wideWidth ?: DOCK_ICON
     val clear = Color.Transparent
     val lift by androidx.compose.animation.core.animateDpAsState(if (focused) (-5).dp else 0.dp, tween(180), label = "lift")
     Surface(
@@ -691,13 +702,13 @@ private fun DockItem(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
     ) {
         Column(
-            Modifier.width(DOCK_ITEM_WIDTH).padding(top = 6.dp, bottom = 2.dp),
+            Modifier.width(iconWidth + (DOCK_ITEM_WIDTH - DOCK_ICON)).padding(top = 6.dp, bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (moving) Icon(VeilIcons.Left, contentDescription = "Move left", modifier = Modifier.size(10.dp), tint = Veil.Text)
                 Box(
-                    Modifier.padding(horizontal = if (moving) 4.dp else 0.dp).size(DOCK_ICON)
+                    Modifier.padding(horizontal = if (moving) 4.dp else 0.dp).size(iconWidth, DOCK_ICON)
                         .graphicsLayer {
                             translationY = lift.toPx()
                             alpha = if (focused || moving) 1f else 0.85f
@@ -710,7 +721,7 @@ private fun DockItem(
                     .background(if (focused || moving) Veil.Accent else Color.Transparent),
             )
             Text(
-                label, style = Type.Label, fontSize = 9.sp, maxLines = 1,
+                if (wideWidth == null) label else "", style = Type.Label, fontSize = 9.sp, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 3.dp).graphicsLayer { alpha = if (focused || moving) 1f else 0f },
             )

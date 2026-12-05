@@ -17,7 +17,10 @@ data class AppEntry(
     val icon: AppIcon?,
     val launch: Intent,
     val packIcon: ImageBitmap? = null,
-)
+) {
+    // Use the trimmed shape to distinguish a wordmark from a roughly square icon.
+    internal val widePackLogo: ImageBitmap? get() = packIcon?.takeIf { it.width >= 1.5f * it.height }
+}
 
 object Apps {
     /** Packages never shown in the app drawer. */
