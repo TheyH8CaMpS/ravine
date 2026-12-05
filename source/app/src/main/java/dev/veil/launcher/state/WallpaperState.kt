@@ -2,9 +2,13 @@ package dev.veil.launcher.state
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.veil.launcher.data.PhotoVote
+import dev.veil.launcher.data.Wallpaper
+import dev.veil.launcher.data.PhotoVotes
 import dev.veil.launcher.data.WallpaperRotation
 import dev.veil.launcher.data.Wallpapers
 import dev.veil.launcher.ui.PictureDepth
@@ -12,6 +16,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Home's photo (PROJECT.md D5, D6, D15, D18): library, rotation, game-day collections, depth and grain. */
 class WallpaperState(
@@ -24,8 +30,36 @@ class WallpaperState(
 ) {
     val library = Wallpapers(context)
     private var applied = rotationAt(System.currentTimeMillis())
-    var order by mutableStateOf(applied.order(library.all))
+    var votes by mutableStateOf(PhotoVotes.load(context))
         private set
+    private var dailyOrder = applied.order(library.all, votes)
+    var order by mutableStateOf(restorePass())
+        private set
+
+    // A vote can reorder the unvisited suffix. Preserve that partial pass alongside the saved step on restart.
+    private fun restorePass(): List<Wallpaper> {
+        val saved = prefs.getString("wallpaper_vote_pass", null) ?: return dailyOrder
+        return runCatching {
+            val pass = JSONObject(saved)
+            if (pass.getLong("day") != applied.day.toEpochDay() ||
+                pass.getString("ranking") != rankingKey()) return dailyOrder
+            val indices = pass.getJSONArray("order")
+            val restored = (0 until indices.length()).map { dailyOrder[indices.getInt(it)] }
+            restored.takeIf { it.size == dailyOrder.size && it.toSet() == dailyOrder.toSet() } ?: dailyOrder
+        }.getOrDefault(dailyOrder)
+    }
+
+    private fun rankingKey() = JSONArray(dailyOrder.map { it.id }).toString()
+
+    private fun savePass() {
+        if (order == dailyOrder) {
+            if (prefs.contains("wallpaper_vote_pass")) prefs.edit().remove("wallpaper_vote_pass").apply()
+        } else {
+            val pass = JSONObject().put("day", applied.day.toEpochDay()).put("ranking", rankingKey())
+                .put("order", JSONArray(order.map { dailyOrder.indexOf(it) }))
+            prefs.edit().putString("wallpaper_vote_pass", pass.toString()).apply()
+        }
+    }
 
     private fun at(step: Int) = if (order.isEmpty()) null else order[Math.floorMod(step, order.size)]
 
@@ -38,8 +72,45 @@ class WallpaperState(
     private var failures = 0
 
     private fun updateOrder(rotation: WallpaperRotation) {
+        val ranked = rotation.order(library.all, votes)
+        val changed = rotation != applied || ranked != dailyOrder
         applied = rotation
-        order = rotation.order(library.all)
+        dailyOrder = ranked
+        if (changed) {
+            order = ranked
+            savePass()
+        }
+    }
+
+    fun vote(value: PhotoVote) {
+        val id = current?.id ?: return
+        if (votes[id] != value) changeVotes { it + (id to value) }
+    }
+
+    fun clearVotes() = changeVotes { emptyMap() }
+
+    private fun changeVotes(change: (Map<String, PhotoVote>) -> Map<String, PhotoVote>) {
+        val saved = runCatching { PhotoVotes.update(context, change) }.getOrElse {
+            Toast.makeText(context, "Couldn’t save photo votes", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val shown = if (order.isEmpty()) emptyList() else order.take(Math.floorMod(library.step, order.size) + 1)
+        votes = saved
+        val now = System.currentTimeMillis()
+        updateOrder(rotationAt(now))
+        val seen = shown.filter { it in dailyOrder }
+        // Keep the already-viewed prefix, then finish this pass in the new order. The next pass uses the full ranking.
+        val keepCurrent = current != null && current == seen.lastOrNull()
+        val restart = !keepCurrent && seen.size == dailyOrder.size
+        order = if (restart) dailyOrder else seen + (dailyOrder - seen.toSet())
+        library.step = when {
+            restart -> 0
+            keepCurrent -> seen.lastIndex
+            else -> seen.size
+        }
+        savePass()
+        current = at(library.step)
+        lastRotate = now
     }
 
     /** Next photo now (the menu's "Next photo"), and warm the cache for the one after. */
@@ -47,8 +118,13 @@ class WallpaperState(
         val now = System.currentTimeMillis()
         val rotation = rotationAt(now)
         if (rotation != applied) updateOrder(rotation)
-        library.step = library.step + 1
-        current = at(library.step)
+        val nextStep = library.step + 1
+        if (order != dailyOrder && order.isNotEmpty() && Math.floorMod(nextStep, order.size) == 0) {
+            order = dailyOrder
+            savePass()
+        }
+        library.step = nextStep
+        current = at(nextStep)
         lastRotate = now
         prefetch()
     }

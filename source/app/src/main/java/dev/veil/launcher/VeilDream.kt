@@ -1,6 +1,7 @@
 package dev.veil.launcher
 
 import android.service.dreams.DreamService
+import dev.veil.launcher.data.PhotoVotes
 import dev.veil.launcher.data.GameDay
 import dev.veil.launcher.data.Wallpapers
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -131,7 +132,7 @@ class VeilDream : DreamService(), LifecycleOwner, SavedStateRegistryOwner {
         AmbientScreen(
             track = nowPlaying.track,
             items = items,
-            wallpapers = remember(rotation) { rotation.order(library) },
+            wallpapers = remember(rotation) { rotation.order(library, PhotoVotes.load(ctx)) },
             weather = weather,
             blocked = blocked,
             dnsOn = dns.isOn,
