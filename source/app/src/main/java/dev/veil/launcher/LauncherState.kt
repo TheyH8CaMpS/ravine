@@ -156,12 +156,14 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
 
     val gameDay = dev.veil.launcher.state.GameDayState(
         context, scope, prefs, apps = { apps }, pinnedApps = { pinnedApps }, start = { start(it) },
+        onWallpaperChange = ::refreshWallpaperRotation,
     )
     val walls = dev.veil.launcher.state.WallpaperState(
         context, scope, prefs,
-        preferred = { now -> gameDay.preferredCollection(now) },
+        rotationAt = gameDay::wallpaperRotation,
         idleOnHome = { screen == Screen.HOME && !ambient && focusArea != "cw" },
     )
+    private fun refreshWallpaperRotation() { walls.refreshRotation(System.currentTimeMillis()) }
     val shows = dev.veil.launcher.state.ShowsState(context, scope, prefs) { publishItems(baseItems) }
     val yakRewind = dev.veil.launcher.state.YakRewindState(context, scope, prefs, { showToast(it) }) { publishItems(baseItems) }
     val updates = dev.veil.launcher.state.UpdateState(context, scope) { showToast(it) }

@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.LocalDate
 
 /** One photo from the wallpaper feed. [collection] is the feed's "location" field (e.g. "Moody green"). */
 data class Wallpaper(
@@ -11,6 +12,13 @@ data class Wallpaper(
     val title: String,
     val author: String?,
     val url: String,
+    val id: String? = null,
+    val mood: String? = null,
+    val seasons: Set<String> = setOf("any"),
+    val time: String = "any",
+    val team: String? = null,
+    val moment: String = "any",
+    val added: LocalDate? = null,
 )
 
 /**
@@ -45,17 +53,6 @@ class Wallpapers(context: Context) {
         return true
     }
 
-    /**
-     * The wallpaper for step [step] of today's shuffled order. With [prefer] (a collection, e.g. "Lakers" on
-     * game day), only that collection's photos, if it has any.
-     */
-    fun at(step: Int, day: Long = System.currentTimeMillis() / 86_400_000L, prefer: String? = null): Wallpaper? {
-        val list = prefer?.let { p -> all.filter { it.collection.equals(p, ignoreCase = true) } }?.takeIf { it.isNotEmpty() } ?: all
-        if (list.isEmpty()) return null
-        val order = list.indices.shuffled(kotlin.random.Random(day))
-        return list[order[Math.floorMod(step, list.size)]]
-    }
-
     /** Remembered across restarts, so Home doesn't always open on the same photo. */
     var step: Int
         get() = prefs.getInt("step", 0)
@@ -86,6 +83,15 @@ class Wallpapers(context: Context) {
                     title = o.str("title") ?: "",
                     author = o.str("author"),
                     url = url,
+                    id = o.str("id"),
+                    mood = o.str("mood"),
+                    seasons = o.optJSONArray("season")?.let { seasons ->
+                        (0 until seasons.length()).map { seasons.getString(it) }.toSet()
+                    } ?: setOf(o.str("season") ?: "any"),
+                    time = o.str("time") ?: "any",
+                    team = o.str("team"),
+                    moment = o.str("moment") ?: "any",
+                    added = o.str("added")?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
                 )
             }
             return out

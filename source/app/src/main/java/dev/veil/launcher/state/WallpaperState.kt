@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.veil.launcher.data.WallpaperRotation
 import dev.veil.launcher.data.Wallpapers
 import dev.veil.launcher.ui.PictureDepth
 import kotlinx.coroutines.CoroutineScope
@@ -17,36 +18,45 @@ class WallpaperState(
     private val context: Context,
     private val scope: CoroutineScope,
     private val prefs: SharedPreferences,
-    /** The team's collection on game day, else null. */
-    private val preferred: (Long) -> String?,
+    private val rotationAt: (Long) -> WallpaperRotation,
     /** Rotate only while Home is what's on screen and no show artwork is up. */
     private val idleOnHome: () -> Boolean,
 ) {
     val library = Wallpapers(context)
-
-    /** The photo behind Home while no Continue Watching card has focus. */
-    var current by mutableStateOf(library.at(library.step))
+    private var applied = rotationAt(System.currentTimeMillis())
+    var order by mutableStateOf(applied.order(library.all))
         private set
 
-    private var applied: String? = null
+    private fun at(step: Int) = if (order.isEmpty()) null else order[Math.floorMod(step, order.size)]
+
+    /** The photo behind Home while no Continue Watching card has focus. */
+    var current by mutableStateOf(at(library.step))
+        private set
+
     private var lastFeed = 0L
     private var lastRotate = System.currentTimeMillis()
     private var failures = 0
 
-    private fun at(step: Int, now: Long = System.currentTimeMillis()) = library.at(step, prefer = preferred(now))
+    private fun updateOrder(rotation: WallpaperRotation) {
+        applied = rotation
+        order = rotation.order(library.all)
+    }
 
     /** Next photo now (the menu's "Next photo"), and warm the cache for the one after. */
     fun next() {
+        val now = System.currentTimeMillis()
+        val rotation = rotationAt(now)
+        if (rotation != applied) updateOrder(rotation)
         library.step = library.step + 1
         current = at(library.step)
-        lastRotate = System.currentTimeMillis()
+        lastRotate = now
         prefetch()
     }
 
-    /** A photo that won't load (moved, blocked, offline) is skipped, up to once around the whole library. */
+    /** Skip a failed photo at most once around the eligible rotation. */
     fun onResult(ok: Boolean) {
         if (ok) { failures = 0; return }
-        if (++failures >= library.all.size.coerceAtLeast(1)) return // offline: stop trying
+        if (++failures >= order.size.coerceAtLeast(1)) return // offline: stop trying
         next()
     }
 
@@ -65,17 +75,24 @@ class WallpaperState(
             lastFeed = now
             scope.launch {
                 val ok = withContext(Dispatchers.IO) { library.refresh() }
-                if (ok && current == null) { current = at(library.step); prefetch() }
+                if (ok) {
+                    updateOrder(rotationAt(System.currentTimeMillis()))
+                    val next = at(library.step)
+                    if (next != current) { current = next; prefetch() }
+                }
             }
         }
-        val prefer = preferred(now)
-        if (prefer != applied) {
-            applied = prefer
-            current = at(library.step, now)
-            lastRotate = now
-            prefetch()
-        }
+        refreshRotation(now)
         if (idleOnHome() && now - lastRotate >= library.rotateMinutes * 60_000L) next()
+    }
+
+    fun refreshRotation(now: Long) {
+        val rotation = rotationAt(now)
+        if (rotation == applied) return
+        updateOrder(rotation)
+        current = at(library.step)
+        lastRotate = now
+        prefetch()
     }
 
     var rotateMinutes by mutableStateOf(library.rotateMinutes)

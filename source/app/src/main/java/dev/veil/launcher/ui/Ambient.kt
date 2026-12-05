@@ -81,6 +81,7 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import dev.veil.launcher.data.NowPlaying
 import dev.veil.launcher.data.WatchItem
+import dev.veil.launcher.data.Wallpaper
 import dev.veil.launcher.data.Weather
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
@@ -95,6 +96,7 @@ import java.text.NumberFormat
 fun AmbientScreen(
     track: NowPlaying.Track?,
     items: List<WatchItem>,
+    wallpapers: List<Wallpaper>,
     weather: Weather.Now?,
     blocked: Int?,
     dnsOn: Boolean,
@@ -129,7 +131,7 @@ fun AmbientScreen(
             when {
                 music && track != null && viz -> VisualizerFace(track, chromeAlpha = chrome)
                 music && track != null -> MusicFace(track, lyrics)
-                else -> ArtworkFace(items)
+                else -> ArtworkFace(items, wallpapers)
             }
         }
 
@@ -429,10 +431,10 @@ internal fun SongProgress(track: NowPlaying.Track, width: androidx.compose.ui.un
 
 /** Ravine: a slow slideshow of the wallpaper library with the same editorial captions as Home. */
 @Composable
-private fun WallpaperSlides(walls: List<dev.veil.launcher.data.Wallpaper>) {
+private fun WallpaperSlides(walls: List<Wallpaper>) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var index by remember { mutableIntStateOf(0) }
-    var failures by remember { mutableIntStateOf(0) }
+    var index by remember(walls) { mutableIntStateOf(0) }
+    var failures by remember(walls) { mutableIntStateOf(0) }
     LaunchedEffect(walls) {
         while (walls.size > 1) { delay(40_000); index = (index + 1) % walls.size }
     }
@@ -488,17 +490,7 @@ private fun clock(ms: Long): String {
 }
 
 @Composable
-private fun ArtworkFace(items: List<WatchItem>) {
-    // Ravine: the screensaver shows your wallpaper library (offline copy of the feed), like Home.
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // Game day (team wallpapers on): only the team's photos, as on Home.
-    val walls = remember {
-        val all = runCatching { dev.veil.launcher.data.Wallpapers(context).all.shuffled() }.getOrDefault(emptyList())
-        val teamWalls = context.getSharedPreferences("veil", android.content.Context.MODE_PRIVATE).getBoolean("team_wallpapers", true)
-        val prefer = dev.veil.launcher.data.GameDay.current
-            ?.takeIf { teamWalls && it.inWindow(System.currentTimeMillis()) }?.team?.collection
-        prefer?.let { p -> all.filter { it.collection.equals(p, ignoreCase = true) } }?.takeIf { it.isNotEmpty() } ?: all
-    }
+private fun ArtworkFace(items: List<WatchItem>, walls: List<Wallpaper>) {
     if (walls.isNotEmpty()) { WallpaperSlides(walls); return }
     val withArt = remember(items) { items.filter { it.backdrop != null } }
     var index by remember(withArt) { mutableIntStateOf(0) }

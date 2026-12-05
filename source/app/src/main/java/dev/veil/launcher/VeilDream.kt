@@ -1,6 +1,8 @@
 package dev.veil.launcher
 
 import android.service.dreams.DreamService
+import dev.veil.launcher.data.GameDay
+import dev.veil.launcher.data.Wallpapers
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,10 +102,17 @@ class VeilDream : DreamService(), LifecycleOwner, SavedStateRegistryOwner {
         var weather by remember { mutableStateOf(VeilCache.weather) }
         var blocked by remember { mutableStateOf(VeilCache.blocked) }
         // Ravine game day: Home isn't running while the system screensaver is, so keep the score fresh here.
-        var game by remember { mutableStateOf(dev.veil.launcher.data.GameDay.current) }
+        val library = remember { Wallpapers(ctx).all }
+        fun currentRotation(): dev.veil.launcher.data.WallpaperRotation {
+            val teamWallpapers = ctx.getSharedPreferences("veil", MODE_PRIVATE).getBoolean("team_wallpapers", true)
+            return GameDay.wallpaperRotation(System.currentTimeMillis(), if (teamWallpapers) GameDay.enabledTeams(ctx) else emptySet())
+        }
+        var rotation by remember { mutableStateOf(currentRotation()) }
+        var game by remember { mutableStateOf(GameDay.current) }
         LaunchedEffect(Unit) {
             while (true) {
-                game = withContext(Dispatchers.IO) { runCatching { dev.veil.launcher.data.GameDay.tick(ctx) }.getOrNull() }
+                game = withContext(Dispatchers.IO) { runCatching { GameDay.tick(ctx) }.getOrNull() }
+                rotation = currentRotation()
                 kotlinx.coroutines.delay(60_000)
             }
         }
@@ -122,6 +131,7 @@ class VeilDream : DreamService(), LifecycleOwner, SavedStateRegistryOwner {
         AmbientScreen(
             track = nowPlaying.track,
             items = items,
+            wallpapers = remember(rotation) { rotation.order(library) },
             weather = weather,
             blocked = blocked,
             dnsOn = dns.isOn,

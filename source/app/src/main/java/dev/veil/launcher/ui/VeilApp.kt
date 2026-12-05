@@ -89,6 +89,7 @@ fun VeilApp(state: LauncherState) {
         AmbientScreen(
             track = state.nowPlaying.track,
             items = state.items,
+            wallpapers = state.walls.order,
             weather = state.weather,
             blocked = state.blockedToday,
             dnsOn = state.dnsOn,

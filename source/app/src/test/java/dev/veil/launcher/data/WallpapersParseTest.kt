@@ -1,6 +1,7 @@
 package dev.veil.launcher.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,5 +33,33 @@ class WallpapersParseTest {
         val list = Wallpapers.parse("""{"items":[{"title":"A","url":"https://x/a.jpg"}]}""")
         assertEquals(1, list.size)
         assertEquals("", list[0].collection)
+    }
+
+    @Test fun parserPreservesTeamTagsForRotation() {
+        val pair = Wallpapers.parse("""[
+            {"url":"https://example.invalid/photo.jpg"},
+            {"url":"https://example.invalid/photo.jpg","team":"lakers","moment":"win"}
+        ]""")
+        assertNotEquals(pair.first(), pair.last())
+        assertNull(pair.first().team)
+        assertEquals("lakers", pair.last().team)
+        assertEquals("win", pair.last().moment)
+    }
+
+    @Test fun parsesOptionalTagsAndAllSeasonForms() {
+        val photos = Wallpapers.parse("""[
+            {"url":"https://example.invalid/a","id":"forest","mood":"landscape","season":["spring","summer"],
+             "time":"night","added":"2026-06-01"},
+            {"url":"https://example.invalid/b","season":"winter"},
+            {"url":"https://example.invalid/c","season":"any"},
+            {"url":"https://example.invalid/d"}
+        ]""")
+        assertEquals(listOf(setOf("spring", "summer"), setOf("winter"), setOf("any"), setOf("any")), photos.map { it.seasons })
+        assertEquals("forest", photos.first().id)
+        assertEquals("landscape", photos.first().mood)
+        assertEquals("night", photos.first().time)
+        assertEquals(java.time.LocalDate.of(2026, 6, 1), photos.first().added)
+        assertEquals("any", photos.last().time)
+        assertNull(photos.last().added)
     }
 }
