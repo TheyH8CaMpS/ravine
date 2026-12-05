@@ -61,8 +61,13 @@ class MainActivity : ComponentActivity() {
         }
         // Fresh start right after the TV boots: play the intro.
         if (android.os.SystemClock.elapsedRealtime() < 10 * 60_000L) state.playIntro()
-        registerReceiver(screenReceiver, IntentFilter().apply {
+        registerReceiver(launcherReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+        })
+        registerReceiver(launcherReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
         })
         // While Veil is on screen, keep the weather and blocked counter fresh.
         activityScope.launch {
@@ -84,10 +89,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Screen off arms the wake-up intro; screen on plays it if Veil is what's showing. */
-    private val screenReceiver = object : BroadcastReceiver() {
+    private val launcherReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
+                Intent.ACTION_PACKAGE_ADDED -> state.refreshApps()
+                Intent.ACTION_PACKAGE_REMOVED -> if (!i.getBooleanExtra(Intent.EXTRA_REPLACING, false)) state.refreshApps()
                 Intent.ACTION_SCREEN_OFF -> state.onScreenOff()
                 Intent.ACTION_SCREEN_ON -> state.onScreenOn(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
             }
@@ -95,7 +101,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(screenReceiver) }
+        runCatching { unregisterReceiver(launcherReceiver) }
         super.onDestroy()
     }
 

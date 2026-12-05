@@ -16,6 +16,7 @@ data class AppEntry(
     val banner: ImageBitmap?,
     val icon: AppIcon?,
     val launch: Intent,
+    val packIcon: ImageBitmap? = null,
 )
 
 object Apps {

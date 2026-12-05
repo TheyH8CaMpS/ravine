@@ -620,7 +620,7 @@ fun dimColor() = LocalContentColor.current.copy(alpha = 0.72f)
 @Composable
 fun AppPill(app: AppEntry, style: DockMarkStyle, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier, moving: Boolean = false) {
     DockItem(app.label, onClick, onLongClick, modifier, moving) { focused ->
-        if (style == DockMarkStyle.Plates && app.icon == null) {
+        if (style == DockMarkStyle.Plates && app.icon == null && app.packIcon == null) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(Veil.GlassStrong))
         } else {
             AppMark(app, style, focused, Modifier.fillMaxSize(), mutePlate = true)
@@ -630,11 +630,11 @@ fun AppPill(app: AppEntry, style: DockMarkStyle, onClick: () -> Unit, onLongClic
 
 @Composable
 internal fun AppMark(app: AppEntry, style: DockMarkStyle, focused: Boolean, modifier: Modifier, mutePlate: Boolean = false) {
-    val image = app.icon?.image(style, focused)
+    val image = app.packIcon ?: app.icon?.image(style, focused)
     if (image != null) {
         val tint = when {
             style == DockMarkStyle.Bone && !focused -> androidx.compose.ui.graphics.ColorFilter.tint(Veil.Text)
-            mutePlate && !focused && image === app.icon?.image(DockMarkStyle.Plates, false) -> MUTED
+            app.packIcon == null && mutePlate && !focused && image === app.icon?.image(DockMarkStyle.Plates, false) -> MUTED
             else -> null
         }
         Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier, colorFilter = tint)
