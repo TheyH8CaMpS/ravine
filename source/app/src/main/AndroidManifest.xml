@@ -36,8 +36,8 @@
     <application
         android:name=".RavineApp"
         android:allowBackup="false"
-        android:banner="@drawable/banner"
-        android:icon="@drawable/ic_launcher"
+        android:banner="@drawable/ravine_banner"
+        android:icon="@mipmap/ravine_icon"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Veil">

@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- R outlined from res/font/instrument_serif.ttf. -->
+    <group android:scaleX="0.068587" android:scaleY="0.068587"
+        android:translateX="35.413" android:translateY="78.383">
+        <path android:fillColor="@color/ravine_bone"
+            android:pathData="M450 9 Q363 9 339 -105 L316 -216 Q305 -270 291.5 -298 Q278 -326 254.5 -336 Q231 -346 190 -346
+                Q176 -346 168 -338.5 Q160 -331 160 -320 V-70 Q160 -49 168 -41.5 Q176 -34 204 -29 L241 -23 Q252
+                -21 252 -12 Q252 0 237 0 H34 Q19 0 19 -11 Q19 -20 32 -23 L55 -27 Q76 -31 82.5 -38 Q89 -45 89
+                -66 V-654 Q89 -675 82.5 -682 Q76 -689 55 -693 L32 -697 Q19 -700 19 -709 Q19 -720 34 -720 H237
+                Q296 -720 342 -697 Q388 -674 414 -633.5 Q440 -593 440 -540 Q440 -477 402 -426.5 Q364 -376 306
+                -355 Q299 -353 298.5 -348.5 Q298 -344 305 -341 Q337 -326 355.5 -299 Q374 -272 384 -227 L406
+                -125 Q417 -73 432 -51 Q447 -29 470 -29 Q478 -29 484.5 -31.5 Q491 -34 501 -41 Q509 -46 516 -43.5
+                Q523 -41 523 -33 Q523 -16 501 -3.5 Q479 9 450 9 Z M227 -371 Q295 -371 330 -416.5 Q365 -462 365
+                -538 Q365 -612 324.5 -653.5 Q284 -695 213 -695 Q160 -695 160 -655 V-426 Q160 -371 227 -371 Z" />
+    </group>
+</vector>
