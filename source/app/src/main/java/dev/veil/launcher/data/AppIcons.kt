@@ -16,7 +16,7 @@ import dev.veil.launcher.ui.Veil
 
 enum class DockMarkStyle { Plates, Cutout, Bone }
 
-internal class DockArtwork(val color: ImageBitmap?, val readable: ImageBitmap?, val monochrome: ImageBitmap?)
+internal class DockArtwork(val color: ImageBitmap?, val readable: ImageBitmap?, val bone: ImageBitmap?)
 
 class AppIcon internal constructor(private val plate: ImageBitmap, makeMarks: () -> DockArtwork) {
     private val marks by lazy(makeMarks)
@@ -24,7 +24,7 @@ class AppIcon internal constructor(private val plate: ImageBitmap, makeMarks: ()
     fun image(style: DockMarkStyle, focused: Boolean): ImageBitmap? = when (style) {
         DockMarkStyle.Plates -> plate
         DockMarkStyle.Cutout -> marks.readable
-        DockMarkStyle.Bone -> if (focused) marks.color else marks.monochrome ?: marks.readable
+        DockMarkStyle.Bone -> if (focused) marks.color else marks.bone
     }
 }
 
@@ -36,18 +36,26 @@ object AppIcons {
 
     fun load(drawable: Drawable): AppIcon {
         val plate = plate(drawable)
-        return AppIcon(plate.asImageBitmap()) {
+        val plateImage = plate.asImageBitmap()
+        return AppIcon(plateImage) {
             val adaptive = drawable as? AdaptiveIconDrawable
-            val source = if (adaptive == null) plate else adaptive.foreground?.let { layer(it, SIZE) }
-            val mark = source?.let { MarkPixels.cutout(it.pixels(), SIZE) }
-            val color = mark?.asIcon()
-            val readable = mark?.let { MarkPixels.readable(it, Veil.Text.toArgb()) }
+            val source = adaptive?.foreground?.let { layer(it, SIZE) } ?: plate
+            val original = source.pixels()
+            val mark = MarkPixels.cutout(original, SIZE)
+            val color = if (source === plate && mark === original) plateImage else mark?.asIcon()
+            val tint = Veil.Text.toArgb()
+            val readable = when {
+                mark == null -> null
+                mark === original -> plateImage
+                else -> MarkPixels.readable(mark, tint).let { if (it === mark) color else it.asIcon() }
+            }
             val mono = if (Build.VERSION.SDK_INT >= 33) adaptive?.monochrome?.let { drawable ->
                 val mask = layer(drawable, SIZE)
                 val clear = mask.pixels().count { it ushr 24 < 8 }
                 mask.takeIf { clear in (SIZE * SIZE / 20) until SIZE * SIZE }
             } else null
-            DockArtwork(color, if (readable === mark) color else readable?.asIcon(), mono?.asImageBitmap())
+            val bone = mono?.asImageBitmap() ?: mark?.let { MarkPixels.bone(it, tint).asIcon() }
+            DockArtwork(color, readable, bone)
         }
     }
 

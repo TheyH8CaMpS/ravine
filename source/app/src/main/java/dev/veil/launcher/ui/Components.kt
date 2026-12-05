@@ -634,7 +634,7 @@ internal fun AppMark(app: AppEntry, style: DockMarkStyle, focused: Boolean, modi
     if (image != null) {
         val tint = when {
             style == DockMarkStyle.Bone && !focused -> androidx.compose.ui.graphics.ColorFilter.tint(Veil.Text)
-            style == DockMarkStyle.Plates && mutePlate && !focused -> MUTED
+            mutePlate && !focused && image === app.icon?.image(DockMarkStyle.Plates, false) -> MUTED
             else -> null
         }
         Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier, colorFilter = tint)

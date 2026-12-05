@@ -36,7 +36,37 @@ class MarkPixelsTest {
             val y = i / 9
             if ((x == 0 || x == 8) && y !in 3..5 || (y == 0 || y == 8) && x !in 3..5) plate[i] = 0
         }
-        assertArrayEquals(tile(0, blue), MarkPixels.cutout(plate, 9))
+        assertArrayEquals(plate, MarkPixels.cutout(plate, 9))
+    }
+
+    @Test fun floatingMulticolorAndRoundedTileMatchTheirPlatesPixelForPixel() {
+        for (fixture in listOf(DockIconFixture.Pennant, DockIconFixture.RoundedTile)) {
+            val original = fixture.pixels()
+            assertArrayEquals(fixture.name, original, MarkPixels.cutout(original.clone(), DockIconFixture.SIZE))
+        }
+    }
+
+    @Test fun bonePreservesDiscRingGlyphAndCogCentre() {
+        fun alpha(fixture: DockIconFixture, vararg points: Pair<Int, Int>): List<Int> {
+            val mark = MarkPixels.cutout(fixture.pixels(), DockIconFixture.SIZE)!!
+            val image = MarkPixels.bone(mark, bone)
+            assertEquals(0, image[0])
+            return points.map { (x, y) ->
+                val p = image[y * DockIconFixture.SIZE + x]
+                assertEquals(bone and 0x00ffffff, p and 0x00ffffff)
+                p ushr 24
+            }
+        }
+        val (body, ring, glyph) = alpha(DockIconFixture.Disc, 41 to 24, 36 to 24, 24 to 24)
+        assertTrue(body > 0 && ring >= body + 40 && glyph >= body + 40)
+        val (tooth, centre) = alpha(DockIconFixture.Cog, 38 to 24, 24 to 24)
+        assertTrue(tooth > 0 && centre >= tooth + 40)
+    }
+
+    @Test fun boneKeepsSingleColourGlyphsAndSoftEdges() {
+        val ink = 0x00553399
+        assertArrayEquals(intArrayOf(0, (bone and 0x00ffffff) or (128 shl 24), bone),
+            MarkPixels.bone(intArrayOf(0, ink or (128 shl 24), ink or (255 shl 24)), bone))
     }
 
     @Test fun fullBleedPictureWithoutAMarkFallsBackToTheAppInitial() {

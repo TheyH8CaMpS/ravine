@@ -53,6 +53,7 @@ import dev.veil.launcher.LauncherState
 import dev.veil.launcher.Screen
 import dev.veil.launcher.data.AppEntry
 import dev.veil.launcher.data.AppIcons
+import dev.veil.launcher.data.DockIconFixture
 import dev.veil.launcher.data.DockMarkStyle
 import dev.veil.launcher.data.CourtsideScores
 import dev.veil.launcher.data.Updates
@@ -310,6 +311,27 @@ class PreviewShots {
     @Test fun dockPlates() = dockMarksShot(DockMarkStyle.Plates)
     @Test fun dockCutout() = dockMarksShot(DockMarkStyle.Cutout)
     @Test fun dockBone() = dockMarksShot(DockMarkStyle.Bone)
+
+    private fun dockDetailShot(style: DockMarkStyle) {
+        val state = newState()
+        // Leave focus on the first app so all four fixtures show their unfocused treatment.
+        state.apps = state.apps.mapIndexed { i, app ->
+            val fixture = DockIconFixture.entries.getOrNull(i - 1) ?: return@mapIndexed app
+            val bitmap = Bitmap.createBitmap(fixture.pixels(), DockIconFixture.SIZE, DockIconFixture.SIZE,
+                Bitmap.Config.ARGB_8888)
+            val icon = AppIcons.load(BitmapDrawable(context.resources, bitmap))
+            val plate = requireNotNull(icon.image(DockMarkStyle.Plates, false)).asAndroidBitmap()
+            val cutout = requireNotNull(icon.image(DockMarkStyle.Cutout, false)).asAndroidBitmap()
+            assertTrue(fixture.name, plate.sameAs(cutout))
+            app.copy(label = fixture.name, icon = icon)
+        }
+        repeat(style.ordinal) { state.cycleDockMarks() }
+        shoot("dock-details-" + style.name.lowercase(), state)
+    }
+
+    @Test fun dockDetailsPlates() = dockDetailShot(DockMarkStyle.Plates)
+    @Test fun dockDetailsCutout() = dockDetailShot(DockMarkStyle.Cutout)
+    @Test fun dockDetailsBone() = dockDetailShot(DockMarkStyle.Bone)
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun homeBackdropFollowsContinueWatchingFocus() {

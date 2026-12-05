@@ -10,51 +10,48 @@ internal object MarkPixels {
         abs((a and 255) - (b and 255)),
     )
 
-    /** Return a transparent mark, or null if a full-bleed picture has no separable mark. */
+    /** Return the original array for floating artwork, a new array for a cutout, or null for no usable mark. */
     fun cutout(pixels: IntArray, size: Int): IntArray? {
-        val threshold = minOf(8, pixels.maxOf { it ushr 24 })
-        if (threshold == 0) return null
-        var left = size
-        var top = size
-        var right = -1
-        var bottom = -1
-        var visible = 0
-        for (i in pixels.indices) {
-            if (pixels[i] ushr 24 < threshold) continue
-            visible++
-            val x = i % size
-            val y = i / size
-            left = minOf(left, x)
-            right = maxOf(right, x)
-            top = minOf(top, y)
-            bottom = maxOf(bottom, y)
+        if (pixels.none { it ushr 24 != 0 }) return null
+        // Inspect the original canvas, not the bounding box of a floating or rounded logo.
+        val background = pixels[size / 2]
+        var tolerance = 0
+        for (i in 0 until size) {
+            for (edge in intArrayOf(i, pixels.lastIndex - i, i * size, (i + 1) * size - 1)) {
+                val p = pixels[edge]
+                if (p ushr 24 < 240) return pixels
+                tolerance = maxOf(tolerance, distance(p, background))
+            }
         }
-        val width = right - left + 1
-        val height = bottom - top + 1
-        if (minOf(width, height) < maxOf(width, height) * .6 || visible < width * height * .6) return pixels
+        if (tolerance > 24) return pixels.takeIf { it.any { p -> p ushr 24 < 240 } }
 
-        val edge = buildList {
-            for (x in left..right) { add(top * size + x); add(bottom * size + x) }
-            for (y in top + 1 until bottom) { add(y * size + left); add(y * size + right) }
-        }
-        val midX = (left + right) / 2
-        val midY = (top + bottom) / 2
-        val samples = listOf(top * size + midX, bottom * size + midX, midY * size + left, midY * size + right)
-        val paintedEdge = edge.filter { pixels[it] ushr 24 > 64 }
-        val background = samples.map { pixels[it] }.firstOrNull { sample ->
-            sample ushr 24 > 64 && paintedEdge.size >= edge.size * .25 &&
-                paintedEdge.count { distance(pixels[it], sample) <= 24 } >= paintedEdge.size * .6
-        } ?: return pixels.takeUnless { visible > width * height * .88 }
-
-        // A flat border needs little tolerance. Keep low-contrast ink for the readability pass.
-        val tolerance = paintedEdge.map { distance(pixels[it], background) }.filter { it <= 24 }.maxOrNull() ?: 0
-        // Remove the backing inside outlined marks too, so their holes show the wallpaper.
+        // Clear the backing inside outlined marks as well as around them.
         val mark = IntArray(pixels.size) { i ->
             if (distance(pixels[i], background) <= tolerance) 0 else pixels[i]
         }
-        if (mark.any { p -> p ushr 24 >= threshold }) return mark
-        // A single-colour glyph (for example an H) can itself touch much of its bounding box.
-        return pixels.takeIf { visible < width * height * .8 }
+        return mark.takeIf { it.any { p -> p ushr 24 != 0 } }
+    }
+
+    /** Encode contrast in alpha so a single bone tint preserves the drawing inside the silhouette. */
+    fun bone(mark: IntArray, tint: Int): IntArray {
+        val coverage = mutableMapOf<Int, Int>()
+        var peak = 0
+        for (p in mark) {
+            val alpha = p ushr 24
+            if (alpha == 0) continue
+            peak = maxOf(peak, alpha)
+            val rgb = p and 0x00ffffff
+            coverage[rgb] = (coverage[rgb] ?: 0) + alpha
+        }
+        val body = coverage.maxByOrNull { it.value }?.key ?: return mark
+        val contrast = coverage.keys.maxOf { distance(it, body) }
+        return IntArray(mark.size) { i ->
+            val p = mark[i]
+            val alpha = p ushr 24
+            // A flat glyph keeps its full coverage. On a multicolour mark, reserve brighter ink for detail.
+            val ink = if (contrast <= 12) 255 else 136 + 119 * distance(p, body) / contrast
+            if (alpha == 0) 0 else ((alpha * ink / peak) shl 24) or (tint and 0x00ffffff)
+        }
     }
 
     /** Tint a dark or low-opacity mark to bone, retaining antialiased edges. */
