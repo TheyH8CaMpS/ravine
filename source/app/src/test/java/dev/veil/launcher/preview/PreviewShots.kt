@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -32,7 +33,9 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -400,7 +403,7 @@ class PreviewShots {
         shoot("menu-look-ravine-quick", state) { it.veilMenuOpen = true }
         fun button(label: String) = compose.onNode(hasText(label) and hasClickAction())
         var row = "Next photo"
-        for (target in listOf("Wallpaper", "Ambient", "Look", "Game day")) {
+        for (target in listOf("Wallpaper", "Home", "Ambient", "Look", "Game day")) {
             button(row).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
             compose.mainClock.advanceTimeBy(150)
             row = target
@@ -430,6 +433,7 @@ class PreviewShots {
         button("Next photo").assertIsFocused()
         val settings = mapOf(
             "Wallpaper" to listOf("Change photo every", "Picture depth", "Film grain", "While music plays"),
+            "Home" to listOf("Continue watching cards"),
             "Ambient" to listOf("Starts after", "With music"),
             "Look" to listOf("Theme", "Dock marks", "Colours from the photo", "Netflix button", "Interface sounds", "Seasonal touches", "Ad-blocking pill"),
             "Game day" to listOf("Dodgers", "Lakers", "Raiders", "Team wallpapers", "Team visualizer", "Watch games in", "Alert delay"),
@@ -453,6 +457,16 @@ class PreviewShots {
             org.junit.Assert.assertTrue("Menu should stay open after entering $section", state.veilMenuOpen)
             button(labels.first()).assertIsFocused()
             for (label in labels) button(label).assertIsDisplayed()
+            if (section == "Home") {
+                val cards = hasText("Continue watching cards") and hasClickAction()
+                for ((from, to) in listOf("Full" to "Compact", "Compact" to "Full")) {
+                    compose.onNode(cards and hasText(from)).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+                    compose.mainClock.advanceTimeBy(150)
+                    compose.onNode(cards and hasText(to)).assertIsDisplayed()
+                    assertEquals(to == "Compact", context.getSharedPreferences("veil", Context.MODE_PRIVATE)
+                        .getBoolean("compact_continue_cards", false))
+                }
+            }
             if (section == "Wallpaper") capture("menu-wallpaper")
             button(labels.first()).performKeyInput { pressKey(Key.Back) }
             compose.mainClock.advanceTimeBy(150)
@@ -515,6 +529,51 @@ class PreviewShots {
         ),
         isNew = true,
     )
+
+    @Test fun continueCardsFull() = continueCardPreview(compact = false)
+
+    @Test fun continueCardsCompact() = continueCardPreview(compact = true)
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun continueCardPreview(compact: Boolean) {
+        if (compact) {
+            context.getSharedPreferences("veil", Context.MODE_PRIVATE).edit()
+                .putBoolean("compact_continue_cards", true).commit()
+        }
+        val state = newState()
+        val movie = state.items.single()
+        val episode = movie.copy(
+            isMovie = false, title = "Field Notes", season = 2, episode = 7, isNew = true,
+            episodeTitle = "Across the high desert and into the canyon, following the old railway from the foothills to the coast before the last light fades",
+            progress = 0f, runtime = null,
+        )
+        state.items = listOf(episode, movie)
+        val style = if (compact) "compact" else "full"
+        shoot("continue-$style-unfocused", state)
+        val card = hasClickAction() and hasText(episode.title)
+        val movieCard = hasClickAction() and hasText(movie.title)
+        compose.onNode(card and hasText("New")).assertIsDisplayed()
+        if (compact) {
+            compose.onNode(card and hasText(episode.episodeLine)).assertDoesNotExist()
+            compose.onNode(movieCard and hasText(movie.remainingLine)).assertDoesNotExist()
+        } else {
+            compose.onNode(card and hasText(episode.episodeLine)).assertIsDisplayed()
+            compose.onNode(movieCard and hasText(movie.remainingLine)).assertIsDisplayed()
+        }
+        compose.onNode(isFocused() and hasClickAction()).performKeyInput { pressKey(Key.DirectionUp) }
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNode(card).assertIsFocused()
+        val hero = compose.onNodeWithText(episode.heroLine, useUnmergedTree = true)
+        hero.assertIsDisplayed()
+        if (compact) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            hero.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals(2, layout.lineCount)
+            assertFalse(layout.hasVisualOverflow)
+        }
+        capture("continue-$style-focused")
+    }
 
     @Test fun yakCard() = shoot("yak-card", newState()) { s ->
         s.items = listOf(yakItem()) + s.items

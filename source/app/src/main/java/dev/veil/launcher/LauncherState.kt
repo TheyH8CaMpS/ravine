@@ -170,6 +170,14 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     val remote = dev.veil.launcher.state.RemoteState(context, scope)
     val scores = dev.veil.launcher.state.ScoresState(context, scope)
 
+    var compactContinueCards by mutableStateOf(prefs.getBoolean("compact_continue_cards", false))
+        private set
+
+    fun toggleContinueCards() {
+        compactContinueCards = !compactContinueCards
+        prefs.edit().putBoolean("compact_continue_cards", compactContinueCards).apply()
+    }
+
     /** Ravine: whether the ad-blocking (Private DNS) pill shows in the top bar. Off by default. */
     var showPrivacy by mutableStateOf(prefs.getBoolean("show_privacy", false))
         private set
