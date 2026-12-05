@@ -3,7 +3,9 @@ package dev.veil.launcher.data
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
 
 /**
  * Ravine game-day mode (PROJECT.md D27): on days the owner's teams play, Home shows the game (start time,
@@ -67,7 +69,7 @@ data class Game(
     /** "Lakers vs Jazz" at home, "Raiders at Broncos" away. */
     val matchup: String get() = "${team.name} ${if (home) "vs" else "at"} $opponent"
 
-    /** Game day for wallpapers and the strip: 3 h before the start until about an hour after the end. */
+    /** Window for the strip and visualizer: 3 h before the start until about an hour after the end. */
     fun inWindow(now: Long): Boolean = when (state) {
         State.LIVE -> true
         State.PRE -> now >= startMs - 3 * 60 * 60_000L
@@ -164,6 +166,12 @@ object GameDay {
     @Volatile var current: Game? = null
         private set
 
+    // The strip can move on before a winning team's overnight wallpaper window ends.
+    @Volatile private var wallpaperGames: List<Game> = emptyList()
+
+    fun wallpaperRotation(now: Long, enabled: Set<String>): WallpaperRotation =
+        WallpaperRotation.at(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()), wallpaperGames.filter { it.team.key in enabled })
+
     private val schedules = HashMap<String, List<Game>>()
     private var lastSchedule = 0L
     private var lastRefresh = 0L
@@ -174,7 +182,14 @@ object GameDay {
             .getStringSet("game_teams", null) ?: MyTeams.all.map { it.key }.toSet()
 
     /** Tests and previews: forget cached schedules. */
-    @Synchronized internal fun reset() { schedules.clear(); lastSchedule = 0L; lastRefresh = 0L; scheduleTeams = emptySet(); current = null }
+    @Synchronized internal fun reset() {
+        schedules.clear()
+        lastSchedule = 0L
+        lastRefresh = 0L
+        scheduleTeams = emptySet()
+        current = null
+        wallpaperGames = emptyList()
+    }
 
     @Synchronized
     fun tick(context: Context, now: Long = System.currentTimeMillis()): Game? {
@@ -205,6 +220,9 @@ object GameDay {
                     pick = updated
                 }
             }
+        }
+        wallpaperGames = schedules.values.flatten().filter {
+            it.state == Game.State.LIVE || it.startMs in (now - 2 * 86_400_000L)..(now + 86_400_000L)
         }
         current = pick?.takeIf { it.inWindow(now) || it.state == Game.State.PRE }
             ?.let { g -> if (decorateWithCourtside) runCatching { CourtsideGuide.decorate(context, g, now) }.getOrDefault(g) else g }

@@ -25,6 +25,7 @@ class GameDayState(
     private val apps: () -> List<AppEntry>,
     private val pinnedApps: () -> List<AppEntry>,
     private val start: (Intent) -> Boolean,
+    private val onWallpaperChange: () -> Unit,
 ) {
     /** The game on the strip: next start today, live score, or a recent final. */
     var game by mutableStateOf<Game?>(GameDay.current)
@@ -37,6 +38,7 @@ class GameDayState(
         scope.launch {
             try {
                 game = withContext(Dispatchers.IO) { runCatching { GameDay.tick(context) }.getOrNull() }
+                onWallpaperChange()
             } finally { busy = false }
         }
     }
@@ -47,6 +49,7 @@ class GameDayState(
     fun toggleTeam(key: String) {
         teams = if (key in teams) teams - key else teams + key
         prefs.edit().putStringSet("game_teams", teams).apply()
+        onWallpaperChange()
         tick()
     }
 
@@ -59,11 +62,10 @@ class GameDayState(
     fun toggleTeamWallpapers() {
         teamWallpapers = !teamWallpapers
         prefs.edit().putBoolean("team_wallpapers", teamWallpapers).apply()
+        onWallpaperChange()
     }
 
-    /** The team's photo collection while its game is on (if team wallpapers are on). */
-    fun preferredCollection(now: Long = System.currentTimeMillis()): String? =
-        game?.takeIf { teamWallpapers && it.inWindow(now) }?.team?.collection
+    fun wallpaperRotation(now: Long) = GameDay.wallpaperRotation(now, if (teamWallpapers) teams else emptySet())
 
     /** The team's visualizer colours while its game is on (D35). */
     var teamVisualizer by mutableStateOf(prefs.getBoolean("team_visualizer", true).also { VizPresets.teamVisualizer = it })

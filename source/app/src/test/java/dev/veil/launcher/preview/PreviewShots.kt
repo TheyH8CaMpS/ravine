@@ -131,7 +131,7 @@ class PreviewShots {
         )
         File(context.filesDir, "wallpapers.json").writeText(
             """[{"location":"Moody green","title":"Fog in the green valley","author":"V2osk","url_img":"https://preview/wall.jpg"},
-               {"location":"Lakers","title":"Purple and gold night","author":"Elmar78","url_img":"https://preview/lakers.jpg"}]""",
+               {"team":"lakers","moment":"any","location":"Lakers","title":"Purple and gold night","author":"Elmar78","url_img":"https://preview/lakers.jpg"}]""",
         )
         // No network in previews: the wallpaper feed "fails", so the test feed above stays in place.
         context.getSharedPreferences("ravine_wallpapers", Context.MODE_PRIVATE).edit().putString("feed", "http://127.0.0.1:9/none").commit()
