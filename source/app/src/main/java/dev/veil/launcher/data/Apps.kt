@@ -14,7 +14,7 @@ data class AppEntry(
     val pkg: String,
     val label: String,
     val banner: ImageBitmap?,
-    val icon: ImageBitmap?,
+    val icon: AppIcon?,
     val launch: Intent,
 )
 
@@ -61,7 +61,7 @@ object Apps {
             // Ravine (D50): the app's mark on a transparent background where possible; 160 px covers the
             // dock's 40 dp at 2x density and the lift on focus.
             val icon = runCatching {
-                AppIcons.plate(ri.activityInfo.applicationInfo.loadIcon(pm)).asImageBitmap()
+                AppIcons.load(ri.activityInfo.applicationInfo.loadIcon(pm))
             }.getOrNull()
             AppEntry(p, ri.loadLabel(pm).toString(), banner, icon, launch).also { cache[p] = Cached(updated, locale, it) }
         }.sortedBy { it.label.lowercase() }

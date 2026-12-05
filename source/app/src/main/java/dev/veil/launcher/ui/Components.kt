@@ -88,6 +88,7 @@ import androidx.compose.ui.res.painterResource
 import dev.veil.launcher.LauncherState
 import dev.veil.launcher.R
 import dev.veil.launcher.data.AppEntry
+import dev.veil.launcher.data.DockMarkStyle
 import dev.veil.launcher.data.NowPlaying
 import dev.veil.launcher.data.Weather
 import kotlinx.coroutines.delay
@@ -617,16 +618,30 @@ fun dimColor() = LocalContentColor.current.copy(alpha = 0.72f)
  * the serif face. In move mode, arrows flank it.
  */
 @Composable
-fun AppPill(app: AppEntry, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier, moving: Boolean = false) {
+fun AppPill(app: AppEntry, style: DockMarkStyle, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier, moving: Boolean = false) {
     DockItem(app.label, onClick, onLongClick, modifier, moving) { focused ->
-        val icon = app.icon
-        if (icon != null) {
-            Image(
-                icon, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
-                colorFilter = if (focused) null else MUTED,
-            )
-        } else {
+        if (style == DockMarkStyle.Plates && app.icon == null) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(Veil.GlassStrong))
+        } else {
+            AppMark(app, style, focused, Modifier.fillMaxSize(), mutePlate = true)
+        }
+    }
+}
+
+@Composable
+internal fun AppMark(app: AppEntry, style: DockMarkStyle, focused: Boolean, modifier: Modifier, mutePlate: Boolean = false) {
+    val image = app.icon?.image(style, focused)
+    if (image != null) {
+        val tint = when {
+            style == DockMarkStyle.Bone && !focused -> androidx.compose.ui.graphics.ColorFilter.tint(Veil.Text)
+            style == DockMarkStyle.Plates && mutePlate && !focused -> MUTED
+            else -> null
+        }
+        Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier, colorFilter = tint)
+    } else if (style != DockMarkStyle.Plates) {
+        // A full-bleed picture without a separable mark gets a letter instead of another square.
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(app.label.take(1), color = Veil.Text, fontSize = 24.sp)
         }
     }
 }

@@ -332,6 +332,7 @@ private fun SectionSettings(
         }
         MenuSection.Look -> {
             IndexRow("Theme", ThemeState.current.name, modifier = first, swatch = ThemeState.current.accent, onClick = state::cycleTheme)
+            IndexRow("Dock marks", state.dockMarks.name, onClick = state::cycleDockMarks)
             IndexRow("Colours from the photo", onOff(state.artColors), onClick = state::toggleArtColors)
             IndexRow("Netflix button", state.remote.label, onClick = state.remote::cycle)
             if (state.remote.learning) Note("Press the Netflix button on the remote once so Ravine can learn it.")

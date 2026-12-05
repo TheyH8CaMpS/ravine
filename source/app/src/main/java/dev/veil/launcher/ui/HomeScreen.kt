@@ -441,6 +441,7 @@ private fun AppsRow(state: LauncherState, focusKey: (String) -> FocusRequester) 
             val moving = state.movingPkg == app.pkg
             AppPill(
                 app = app,
+                style = state.dockMarks,
                 moving = moving,
                 onClick = { if (!moving) state.launch(app) },
                 onLongClick = { if (!moving) state.sheet = AppSheet(app, fromHome = true) },

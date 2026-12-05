@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.veil.launcher.data.AppEntry
+import dev.veil.launcher.data.DockMarkStyle
 import dev.veil.launcher.data.Apps
 import dev.veil.launcher.data.ContinueWatching
 import dev.veil.launcher.data.NextDnsStats
@@ -75,6 +76,17 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     /** Ordered package names pinned to the Home row. */
     var pins by mutableStateOf(loadPins())
         private set
+
+    var dockMarks by mutableStateOf(
+        prefs.getString("dock_marks", null)?.let { saved -> DockMarkStyle.entries.find { it.name == saved } }
+            ?: DockMarkStyle.Plates,
+    )
+        private set
+
+    fun cycleDockMarks() {
+        dockMarks = DockMarkStyle.entries[(dockMarks.ordinal + 1) % DockMarkStyle.entries.size]
+        prefs.edit().putString("dock_marks", dockMarks.name).apply()
+    }
 
     // ---- Top-bar extras: ad blocking, blocked counter, weather, now playing ----
     private val dns = PrivateDns(context)

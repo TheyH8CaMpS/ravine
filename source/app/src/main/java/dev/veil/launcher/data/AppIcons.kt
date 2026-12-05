@@ -7,16 +7,56 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.drawable.toBitmap
+import dev.veil.launcher.ui.Veil
+
+enum class DockMarkStyle { Plates, Cutout, Bone }
+
+internal class DockArtwork(val color: ImageBitmap?, val readable: ImageBitmap?, val monochrome: ImageBitmap?)
+
+class AppIcon internal constructor(private val plate: ImageBitmap, makeMarks: () -> DockArtwork) {
+    private val marks by lazy(makeMarks)
+
+    fun image(style: DockMarkStyle, focused: Boolean): ImageBitmap? = when (style) {
+        DockMarkStyle.Plates -> plate
+        DockMarkStyle.Cutout -> marks.readable
+        DockMarkStyle.Bone -> if (focused) marks.color else marks.monochrome ?: marks.readable
+    }
+}
 
 /**
- * App icons for Ravine's dock and drawer (PROJECT.md D50): the app's own mark on a transparent background
- * whenever the icon allows it, never Android's circle. An adaptive icon gives up its background layer and its
- * foreground is shown alone; if that foreground is a full picture, or too dark to see on a dark photo, the
- * whole icon is kept as a softly rounded square. Older (non-adaptive) icons are drawn as they come.
+ * Plates keeps the original D50 treatment. Build the other styles on first use, once per cached app.
  */
 object AppIcons {
     const val SIZE = 160
+
+    fun load(drawable: Drawable): AppIcon {
+        val plate = plate(drawable)
+        return AppIcon(plate.asImageBitmap()) {
+            val adaptive = drawable as? AdaptiveIconDrawable
+            val source = if (adaptive == null) plate else adaptive.foreground?.let { layer(it, SIZE) }
+            val mark = source?.let { MarkPixels.cutout(it.pixels(), SIZE) }
+            val color = mark?.asIcon()
+            val readable = mark?.let { MarkPixels.readable(it, Veil.Text.toArgb()) }
+            val mono = if (Build.VERSION.SDK_INT >= 33) adaptive?.monochrome?.let { drawable ->
+                val mask = layer(drawable, SIZE)
+                val clear = mask.pixels().count { it ushr 24 < 8 }
+                mask.takeIf { clear in (SIZE * SIZE / 20) until SIZE * SIZE }
+            } else null
+            DockArtwork(color, if (readable === mark) color else readable?.asIcon(), mono?.asImageBitmap())
+        }
+    }
+
+    private fun Bitmap.pixels(): IntArray {
+        val bitmap = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) else this
+        return IntArray(SIZE * SIZE).also { bitmap.getPixels(it, 0, SIZE, 0, 0, SIZE, SIZE) }
+    }
+
+    private fun IntArray.asIcon() = Bitmap.createBitmap(this, SIZE, SIZE, Bitmap.Config.ARGB_8888).asImageBitmap()
 
     fun plate(d: Drawable, size: Int = SIZE): Bitmap {
         if (d !is AdaptiveIconDrawable) return d.toBitmap(size, size)
