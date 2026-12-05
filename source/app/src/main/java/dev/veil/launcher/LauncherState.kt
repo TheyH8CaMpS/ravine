@@ -13,6 +13,8 @@ import dev.veil.launcher.data.AppEntry
 import dev.veil.launcher.data.DockMarkStyle
 import dev.veil.launcher.data.Apps
 import dev.veil.launcher.data.IconPack
+import dev.veil.launcher.data.PackArtwork
+import dev.veil.launcher.data.PackIconChoices
 import dev.veil.launcher.data.IconPacks
 import dev.veil.launcher.data.ContinueWatching
 import dev.veil.launcher.data.NextDnsStats
@@ -40,7 +42,7 @@ import kotlinx.coroutines.withContext
 enum class Screen { HOME, DRAWER, CONNECT }
 
 /** The hold-OK menu: which app it is for, and whether it was opened from the Home row. */
-data class AppSheet(val app: AppEntry, val fromHome: Boolean)
+data class AppSheet(val app: AppEntry, val fromHome: Boolean, val choosingPack: String? = null)
 
 /**
  * @Stable: everything the UI reads from here is Compose state (or never changes, like permissions), so
@@ -89,9 +91,22 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
     private var packs by mutableStateOf(emptyList<IconPack>())
     private var packPackage by mutableStateOf(prefs.getString("icon_pack", null))
     private var appsRefresh: Job? = null
-    val iconPackLabel: String get() = packs.find { it.pkg == packPackage }?.label ?: "None"
+    private val iconChoices = PackIconChoices(prefs)
+    internal var packArtwork by mutableStateOf<PackArtwork?>(null)
+        private set
+    internal val selectedPack get() = packs.find { it.pkg == packPackage }
+    val iconPackLabel: String get() = selectedPack?.label ?: "None"
+
+    internal fun iconChoice(pack: IconPack, app: AppEntry) = iconChoices.get(pack.pkg, app.pkg)
+
+    internal fun setIconChoice(pack: IconPack, app: AppEntry, name: String?) {
+        if (pack != selectedPack) return
+        iconChoices.set(pack.pkg, app.pkg, name)
+        refreshApps()
+    }
 
     private fun selectPack(pkg: String?) {
+        packArtwork = null
         packPackage = pkg
         prefs.edit().putString("icon_pack", pkg).apply()
     }
@@ -350,14 +365,20 @@ class LauncherState(private val context: Context, private val scope: CoroutineSc
         appsRefresh?.cancel()
         val selected = packPackage
         appsRefresh = scope.launch {
-            val (installed, entries) = withContext(Dispatchers.IO) {
+            val (installed, artwork, entries) = withContext(Dispatchers.IO) {
                 runCatching {
                     val pm = context.packageManager
                     val installed = iconPacks.installed(pm)
                     val pack = installed.find { it.pkg == selected }
-                    installed to iconPacks.apply(pm, pack, Apps.load(context))
+                    val artwork = iconPacks.artwork(pm, pack)
+                    val stock = Apps.load(context)
+                    val entries = if (pack != null && artwork != null) stock.map {
+                        artwork.applyTo(it, iconChoices.get(pack.pkg, it.pkg))
+                    } else stock
+                    Triple(installed, artwork, entries)
                 }.getOrNull()
             } ?: return@launch
+            packArtwork = artwork
             packs = installed
             apps = entries
             if (selected != null && installed.none { it.pkg == selected }) selectPack(null)

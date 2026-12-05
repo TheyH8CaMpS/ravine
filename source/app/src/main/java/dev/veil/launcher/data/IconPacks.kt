@@ -1,6 +1,7 @@
 package dev.veil.launcher.data
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -8,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import android.util.TypedValue
 import android.util.Xml
 import androidx.compose.ui.graphics.ImageBitmap
@@ -16,49 +18,93 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlin.math.roundToInt
 import org.xmlpull.v1.XmlPullParser
 
-internal class AppFilter private constructor() {
+private val drawableName = Regex("[a-z0-9_]+")
+
+private fun readDrawableItems(xml: XmlPullParser, onItem: (String) -> Unit) {
+    while (xml.eventType != XmlPullParser.END_DOCUMENT) {
+        if (xml.eventType == XmlPullParser.START_TAG && xml.name == "item") {
+            xml.getAttributeValue(null, "drawable")?.takeIf(drawableName::matches)?.let(onItem)
+        }
+        xml.next()
+    }
+}
+
+internal fun drawableCatalog(xml: XmlPullParser): List<String> =
+    buildSet { readDrawableItems(xml) { add(it) } }.toList()
+
+internal class AppFilter {
     private val components = mutableMapOf<String, String>()
     private val packages = mutableMapOf<String, String>()
+
+    private val names = linkedSetOf<String>()
+    val drawables: List<String> get() = names.toList()
 
     fun lookup(pkg: String, activity: String?): String? =
         activity?.let { components[key(pkg, it)] } ?: packages[pkg]
 
     companion object {
         private val component = Regex("""ComponentInfo\{([^/{}\s]+)/([^/{}\s]+)\}""")
-        private val drawableName = Regex("[a-z0-9_]+")
         private fun key(pkg: String, activity: String) =
             pkg + "/" + (if (activity.startsWith('.')) pkg + activity else activity)
 
         fun parse(xml: XmlPullParser): AppFilter {
             val filter = AppFilter()
-            while (xml.eventType != XmlPullParser.END_DOCUMENT) {
-                if (xml.eventType == XmlPullParser.START_TAG && xml.name == "item") {
-                    val match = component.matchEntire(xml.getAttributeValue(null, "component").orEmpty())
-                    val name = xml.getAttributeValue(null, "drawable").orEmpty()
-                    if (match != null && drawableName.matches(name)) {
-                        val (pkg, activity) = match.destructured
-                        filter.components.putIfAbsent(key(pkg, activity), name)
-                        filter.packages.putIfAbsent(pkg, name)
-                    }
+            readDrawableItems(xml) { name ->
+                filter.names.add(name)
+                component.matchEntire(xml.getAttributeValue(null, "component").orEmpty())?.let { match ->
+                    val (pkg, activity) = match.destructured
+                    filter.components.putIfAbsent(key(pkg, activity), name)
+                    filter.packages.putIfAbsent(pkg, name)
                 }
-                xml.next()
             }
             return filter
         }
     }
 }
 
-/** One installed pack version. Only its resources are opened, never its code. */
-internal class PackArtwork(private val filter: AppFilter, private val drawable: (String) -> Drawable?) {
-    private val icons = mutableMapOf<String, ImageBitmap?>()
+internal fun rankIcons(names: List<String>, label: String, pkg: String): List<String> {
+    val separators = Regex("[^\\p{L}\\p{N}]+")
+    val packageWords = pkg.lowercase().split(separators) - setOf("com", "org", "net", "android", "app", "apps")
+    val words = (label.lowercase().split(separators) + packageWords).filter { it.isNotBlank() }.distinct()
+    val (matches, rest) = names.partition { name -> words.any(name::contains) }
+    return matches + rest
+}
 
-    fun applyTo(app: AppEntry): AppEntry {
+internal class PackIconChoices(private val prefs: SharedPreferences) {
+    fun get(pack: String, app: String): String? = prefs.getString("pack_icon:$pack:$app", null)
+
+    fun set(pack: String, app: String, name: String?) {
+        prefs.edit().putString("pack_icon:$pack:$app", name).apply()
+    }
+}
+
+/** One installed pack version. Only its resources are opened, never its code. */
+internal class PackArtwork(
+    private val filter: AppFilter,
+    catalog: () -> List<String> = { filter.drawables },
+    private val drawable: (String) -> Drawable?,
+) {
+    val names by lazy(catalog)
+    // Budget 64 thumbnail slots. Larger trimmed images use their actual pixel cost.
+    private val icons = object : LruCache<String, CachedIcon>(64 * 100 * 1024) {
+        override fun sizeOf(key: String, value: CachedIcon) =
+            maxOf(100 * 1024, value.image?.let { it.width * it.height * 4 } ?: 0)
+    }
+    private class CachedIcon(val image: ImageBitmap?)
+
+    fun applyTo(app: AppEntry, manual: String? = null): AppEntry {
         val component = app.launch.component
-        val name = filter.lookup(component?.packageName ?: app.pkg, component?.className) ?: return app
-        if (name !in icons) {
-            icons[name] = runCatching { drawable(name)?.let(::trimPackIcon) }.getOrNull()
-        }
-        return icons[name]?.let { app.copy(packIcon = it) } ?: app
+        val image = manual?.let(::icon)
+            ?: filter.lookup(component?.packageName ?: app.pkg, component?.className)?.let(::icon)
+        return image?.let { app.copy(packIcon = it) } ?: app
+    }
+
+    @Synchronized
+    fun icon(name: String): ImageBitmap? {
+        icons.get(name)?.let { return it.image }
+        val image = runCatching { drawable(name)?.let(::trimPackIcon) }.getOrNull()
+        icons.put(name, CachedIcon(image))
+        return image
     }
 }
 
@@ -129,32 +175,30 @@ internal class IconPacks {
     private var artwork: PackArtwork? = null
 
     @Synchronized
-    fun apply(pm: PackageManager, pack: IconPack?, apps: List<AppEntry>): List<AppEntry> {
+    fun artwork(pm: PackageManager, pack: IconPack?): PackArtwork? {
         if (pack == null) {
             cachedPack = null
             artwork = null
-            return apps
+            return null
         }
         val res = try {
             pm.getResourcesForApplication(pack.pkg)
         } catch (_: PackageManager.NameNotFoundException) {
-            return apps
+            return null
         }
         if (pack != cachedPack || res.configuration != cachedConfiguration) {
             artwork = runCatching { open(res, pack.pkg) }.getOrNull()
             cachedPack = pack
             cachedConfiguration = Configuration(res.configuration)
         }
-        return artwork?.let { apps.map(it::applyTo) } ?: apps
+        return artwork
     }
 
     private fun open(res: Resources, pkg: String): PackArtwork {
-        val id = res.getIdentifier("appfilter", "xml", pkg)
-        val filter = if (id != 0) res.getXml(id).use { AppFilter.parse(it) }
-        else res.assets.open("appfilter.xml").use { input ->
-            AppFilter.parse(Xml.newPullParser().apply { setInput(input, null) })
-        }
-        return PackArtwork(filter) { name ->
+        val filter = readXml(res, pkg, "appfilter", AppFilter::parse) ?: AppFilter()
+        return PackArtwork(filter, catalog = {
+            readXml(res, pkg, "drawable") { drawableCatalog(it).ifEmpty { null } } ?: filter.drawables
+        }) { name ->
             res.getIdentifier(name, "drawable", pkg).takeIf { it != 0 }?.let { id ->
                 val value = TypedValue()
                 res.getValue(id, value, true)
@@ -165,5 +209,16 @@ internal class IconPacks {
                 } else res.getDrawable(id, null)
             }
         }
+    }
+
+    private fun <T> readXml(res: Resources, pkg: String, name: String, parse: (XmlPullParser) -> T?): T? {
+        val resource = runCatching {
+            val id = res.getIdentifier(name, "xml", pkg)
+            if (id != 0) res.getXml(id).use(parse) else null
+        }.getOrNull()
+        if (resource != null) return resource
+        return runCatching {
+            res.assets.open("$name.xml").use { input -> parse(Xml.newPullParser().apply { setInput(input, null) }) }
+        }.getOrNull()
     }
 }

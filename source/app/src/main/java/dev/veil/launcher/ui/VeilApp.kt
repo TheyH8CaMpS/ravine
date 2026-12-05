@@ -168,6 +168,14 @@ private fun MusicMenu(state: LauncherState) {
 @Composable
 private fun AppMenu(state: LauncherState, sheet: AppSheet) {
     val app = sheet.app
+    val pack = state.selectedPack
+    if (pack != null && sheet.choosingPack == pack.pkg) {
+        PackIconChooser(app, state.packArtwork, onPick = { name ->
+            state.setIconChoice(pack, app, name)
+            state.sheet = null
+        }, onBack = { state.sheet = sheet.copy(choosingPack = null) })
+        return
+    }
     val actions = buildList {
         if (sheet.fromHome) {
             val pinned = state.pinnedApps
@@ -181,6 +189,12 @@ private fun AppMenu(state: LauncherState, sheet: AppSheet) {
             else add(SheetAction("Pin to Home", VeilIcons.Pin) { state.pin(app) })
             add(SheetAction("Open", VeilIcons.Play) { state.launch(app) })
             add(SheetAction("App info", VeilIcons.Info) { state.openAppInfo(app) })
+        }
+        if (pack != null) {
+            add(SheetAction("Choose icon", VeilIcons.Grid) { state.sheet = sheet.copy(choosingPack = pack.pkg) })
+            if (state.iconChoice(pack, app) != null) {
+                add(SheetAction("Use default icon", VeilIcons.Unpin) { state.setIconChoice(pack, app, null) })
+            }
         }
     }
     ActionSheet(title = app.label, actions = actions, onDismiss = { state.sheet = null })
