@@ -295,7 +295,10 @@ private fun HeroBody(hero: WatchItem?, state: LauncherState) {
         )
         // Owner: the title about the size of the "Continue watching" label (serif 15 ≈ Manrope 12); logos to match.
         TitleOrLogo(hero, fontSize = 15.sp, maxLogoHeight = 30.dp)
-        Text(hero.heroLine, fontSize = 10.sp, color = Veil.Text.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            hero.heroLine, fontSize = 10.sp, color = Veil.Text.copy(alpha = 0.75f),
+            maxLines = if (state.compactContinueCards) 2 else 1, overflow = TextOverflow.Ellipsis,
+        )
         // "done by": when you'd finish if you started now (refreshes every minute).
         val doneBy = hero.minutesLeft?.let { doneByText(it, state.minuteTick) }
         if (hero.progress > 0f) {
@@ -360,7 +363,7 @@ private fun ContinueRow(state: LauncherState, firstFocus: FocusRequester, focusK
                 }
                 else -> itemsIndexed(state.items, key = { _, it -> it.key }) { index, item ->
                     WatchPill(
-                        item = item,
+                        item = item, compact = state.compactContinueCards,
                         onClick = { state.open(item) },
                         onLongClick = { state.watchSheet = item },
                         modifier = Modifier
@@ -375,7 +378,7 @@ private fun ContinueRow(state: LauncherState, firstFocus: FocusRequester, focusK
 }
 
 @Composable
-private fun WatchPill(item: WatchItem, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier) {
+private fun WatchPill(item: WatchItem, compact: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier) {
     Pill(
         onClick = onClick, onLongClick = onLongClick, modifier = modifier,
         // Ravine: compact cards (owner: minimalist). Was a 74×42 thumbnail and up to 220 dp of text.
@@ -393,7 +396,7 @@ private fun WatchPill(item: WatchItem, onClick: () -> Unit, onLongClick: () -> U
                 )
             }
             // Watch progress sits on the artwork (Apple TV style), so the text lines stay free for the episode.
-            if (item.progress > 0f) {
+            if (!compact && item.progress > 0f) {
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(14.dp)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))),
@@ -404,12 +407,19 @@ private fun WatchPill(item: WatchItem, onClick: () -> Unit, onLongClick: () -> U
                 )
             }
         }
-        Column(Modifier.widthIn(max = 140.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(item.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (compact) {
             Text(
-                if (item.isMovie && item.progress > 0f) item.remainingLine else item.episodeLine,
-                fontSize = 9.sp, color = dimColor(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                item.title, modifier = Modifier.widthIn(max = 104.dp), fontSize = 11.sp,
+                lineHeight = 13.sp, fontWeight = FontWeight.Bold,
             )
+        } else {
+            Column(Modifier.widthIn(max = 140.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (item.isMovie && item.progress > 0f) item.remainingLine else item.episodeLine,
+                    fontSize = 9.sp, color = dimColor(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

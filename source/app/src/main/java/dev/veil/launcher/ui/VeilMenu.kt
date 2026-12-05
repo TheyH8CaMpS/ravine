@@ -158,7 +158,7 @@ private fun KeptPanel(open: Boolean, content: @Composable () -> Unit) {
 }
 
 private enum class MenuSection(val title: String) {
-    Wallpaper("Wallpaper"), Ambient("Ambient"), Look("Look"), GameDay("Game day"),
+    Wallpaper("Wallpaper"), Home("Home"), Ambient("Ambient"), Look("Look"), GameDay("Game day"),
     Weather("Weather"), Visualizer("Visualizer"), Yak("Yak"), Updates("Updates"),
 }
 
@@ -281,6 +281,8 @@ private fun VeilPanel(state: LauncherState, anchor: FocusRequester) {
 
 private fun onOff(enabled: Boolean) = if (enabled) "On" else "Off"
 
+private fun continueCardStyle(state: LauncherState) = if (state.compactContinueCards) "Compact" else "Full"
+
 private fun ambientTime(state: LauncherState) =
     if (state.ambientMinutes == 0) "Never" else "${state.ambientMinutes} min"
 
@@ -296,6 +298,7 @@ private fun updateStatus(state: LauncherState) =
 
 private fun sectionSummary(section: MenuSection, state: LauncherState) = when (section) {
     MenuSection.Wallpaper -> "Every ${state.walls.rotateMinutes} min · ${PictureDepth.name(state.walls.pictureDepth)}"
+    MenuSection.Home -> "${continueCardStyle(state)} cards"
     MenuSection.Ambient -> "${ambientTime(state)} · ${musicMode(state)}"
     MenuSection.Look -> ThemeState.current.name
     MenuSection.GameDay -> MyTeams.all.filter { it.key in state.gameDay.teams }
@@ -326,6 +329,9 @@ private fun SectionSettings(
             IndexRow("Film grain", FilmGrain.name(state.walls.grainLevel), onClick = state.walls::cycleGrain)
             IndexRow("While music plays", MusicPoster.label(state.musicWallpaper), onClick = state::cycleMusicWallpaper)
         }
+        MenuSection.Home -> IndexRow(
+            "Continue watching cards", continueCardStyle(state), modifier = first, onClick = state::toggleContinueCards,
+        )
         MenuSection.Ambient -> {
             IndexRow("Starts after", ambientTime(state), modifier = first, onClick = state::cycleAmbientMinutes)
             IndexRow("With music", musicMode(state), onClick = state::cycleMusicMode)
