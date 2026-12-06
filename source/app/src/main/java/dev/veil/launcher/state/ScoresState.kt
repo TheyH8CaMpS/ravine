@@ -103,7 +103,7 @@ class ScoresState internal constructor(
     var standingsFailed by mutableStateOf(false)
         private set
     private var standingsRequest: Job? = null
-    private var standingsLoaded = 0L
+    private val standingsLoaded = mutableMapOf<String, Long>()
 
     /** Courtside's Notable lines (ravine#22): today's, or last night's while today has none yet. Up to 8. */
     var notable by mutableStateOf<List<CourtsideScores.Notable>>(emptyList())
@@ -270,14 +270,14 @@ class ScoresState internal constructor(
     }
 
     /** Standings change slowly: loaded at most every 10 minutes. */
-    fun loadStandings() {
+    fun loadStandings(leagues: List<String> = listOf("NFL", "NBA", "NCAAF", "MLB")) {
         val now = System.currentTimeMillis()
-        if (standingsRequest?.isActive == true || (now - standingsLoaded < 10 * 60_000L && standings.isNotEmpty())) return
-        standingsLoaded = now
+        val needed = leagues.filter { now - (standingsLoaded[it] ?: 0L) >= 10 * 60_000L }
+        if (standingsRequest?.isActive == true || needed.isEmpty()) return
         standingsFailed = false
         standingsRequest = scope.launch {
             val loaded = requestPage {
-                listOf("NFL", "NBA", "NCAAF", "MLB").mapNotNull { league ->
+                needed.mapNotNull { league ->
                     ensureActive()
                     runCatching {
                         fetcher("/api/tv/standings?league=$league")?.let(CourtsideScores::parseStandings)
@@ -288,10 +288,11 @@ class ScoresState internal constructor(
             }
             standingsRequest = null
             if (loaded.isNullOrEmpty()) {
-                standingsLoaded = 0L
+                needed.forEach { standingsLoaded.remove(it) }
                 standingsFailed = true
             } else {
-                standings = loaded
+                loaded.forEach { standingsLoaded[it.first] = now }
+                standings = standings.filterNot { old -> loaded.any { it.first == old.first } } + loaded
             }
         }
     }

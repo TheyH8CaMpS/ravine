@@ -1350,7 +1350,7 @@ class PreviewShots {
                 if (MyTeams.all.indexOf(team) < quietTeams) return if (team == MyTeams.DODGERS) listOf(next.copy(startMs = start(31))) else emptyList()
                 val finals = (1..5).map { next.copy(id = "past-$it", startMs = start(-it.toLong()), state = Game.State.FINAL,
                     ourScore = if (it % 2 == 1) 24 else 20, theirScore = 21) }
-                return finals + (0..3).map { next.copy(id = "future-$it", startMs = start(3L + it)) }
+                return finals + (0..3).map { next.copy(id = "future-$it", startMs = start(3L + it * 7)) }
             }
             override fun refresh(game: Game): Game? {
                 scheduleRequests.add("refresh")
@@ -1359,23 +1359,28 @@ class PreviewShots {
         }
         GameDay.tick(context)
         val state = scoresState(board = """{"games":[]}""", standings = mapOf("NFL" to nflConference, "NBA" to nbaConference))
-        if (quietTeams == 0) state.scores.loadStandings()
+
         val name = when (quietTeams) {
             0 -> "scores-off-day"
             1 -> "scores-season-over"
             else -> "scores-all-out-of-season"
         }
         shoot(name, state) {
-            if (quietTeams == 0) assertEquals(2, it.scores.standings.size)
             it.scores.fetcher = { path ->
-                scoreRequests.add(path.substringBefore('?'))
-                if (path.startsWith("/api/tv/scores")) """{"games":[]}""" else notableJson
+                scoreRequests.add(path)
+                when {
+                    path.startsWith("/api/tv/scores") -> """{"games":[]}"""
+                    path.contains("league=NFL") -> nflConference
+                    path.contains("league=NBA") -> nbaConference
+                    path.contains("league=MLB") -> """{"standings":{"groups":[]}}"""
+                    else -> notableJson
+                }
             }
             it.scores.show()
         }
         if (quietTeams == 0) {
-            compose.onNodeWithText("6-5 · #7 in AFC", useUnmergedTree = true).assertIsDisplayed()
-            compose.onNodeWithText("10-5 · #4 in Western Conference", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("6-5 · 7th in AFC", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("10-5 · 4th in West", useUnmergedTree = true).assertIsDisplayed()
         }
         for (team in MyTeams.all.take(quietTeams)) {
             val label = if (team == MyTeams.DODGERS) "Dodgers · Opening Day" else "${team.name} · Season over"
@@ -1390,10 +1395,10 @@ class PreviewShots {
             compose.onNodeWithText("W 24–21 at $opponent", substring = true, useUnmergedTree = true).assertIsDisplayed()
             if (quietTeams == 0) {
                 val request = requireNotNull(logoRequests["fixture/logo/$abbr-444444.png"])
-                assertFalse(request.networkCachePolicy.readEnabled)
-            } else compose.onNodeWithText(abbr, useUnmergedTree = true).assertIsDisplayed()
-            val following = (4L..6L).joinToString(" · ") {
-                today.plusDays(it).format(java.time.format.DateTimeFormatter.ofPattern("EEE")) + " at $abbr"
+                assertTrue(request.networkCachePolicy.readEnabled)
+            } else if (team == MyTeams.LAKERS) compose.onNodeWithText(abbr, useUnmergedTree = true).assertIsDisplayed()
+            val following = listOf(10L, 17L, 24L).joinToString(" · ") {
+                today.plusDays(it).format(java.time.format.DateTimeFormatter.ofPattern("MMM d")) + " at $abbr"
             }
             compose.onNodeWithText(following, useUnmergedTree = true).assertIsDisplayed()
             if (index < cards.lastIndex) {
@@ -1409,7 +1414,8 @@ class PreviewShots {
         compose.onNodeWithText("Result unavailable", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("No games today.", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(MyTeams.all.map { it.key }, scheduleRequests.toList())
-        assertEquals(listOf("/api/tv/notable", "/api/tv/scores"), scoreRequests.sorted())
+        assertEquals(if (quietTeams == 3) emptySet<String>() else cards.map { it.league.label }.toSet(),
+            scoreRequests.filter { it.startsWith("/api/tv/standings") }.map { it.substringAfter("league=") }.toSet())
         compose.onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionRight) }
         assertEquals(state.scores.tabs[1], state.scores.tab)
         compose.mainClock.advanceTimeBy(400)

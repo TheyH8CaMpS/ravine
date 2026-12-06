@@ -174,6 +174,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
     val zone = ZoneId.systemDefault()
     val offDay = if (s.tab == ScoresState.YOURS) gameDay.offDaySummaries(now, zone, s.games) else emptyList()
     val cards = offDay.filter { it.inSeason }
+    val leagues = cards.map { it.team.league.label }.distinct()
+    LaunchedEffect(s.tab, leagues) { if (s.tab == ScoresState.YOURS) s.loadStandings(leagues) }
     var focusedCardHasPage by remember(s.tab) { mutableStateOf<Boolean?>(null) }
     val summariesOnly = games.isEmpty() && offDay.isNotEmpty()
     Eyebrow("Courtside")
@@ -272,6 +274,20 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
     LaunchedEffect(s.tab, shape, summariesOnly, cards.firstOrNull()?.team?.key, s.standingsFailed) { delay(60); runCatching { firstRow.requestFocus() } }
 }
 
+internal fun standingLabel(place: Int, conference: String): String {
+    val suffix = if (place % 100 in 11..13) "th" else when (place % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
+    val short = when (conference.lowercase()) {
+        "american football conference", "afc" -> "AFC"
+        "national football conference", "nfc" -> "NFC"
+        "western conference", "west" -> "West"
+        "eastern conference", "east" -> "East"
+        "american league", "al" -> "AL"
+        "national league", "nl" -> "NL"
+        else -> conference
+    }
+    return "$place$suffix in $short"
+}
+
 private fun Game.outcome() = when {
     ourScore == theirScore -> "T"
     won == true -> "W"
@@ -288,7 +304,7 @@ private fun CardLogo(url: String?, abbr: String, color: Color, size: Dp) {
     }
     if (url.isNullOrBlank()) fallback() else {
         val request = remember(url, context) {
-            ImageRequest.Builder(context).data(url).networkCachePolicy(coil.request.CachePolicy.DISABLED).build()
+            ImageRequest.Builder(context).data(url).build()
         }
         coil.compose.SubcomposeAsyncImage(request, null, Modifier.size(size), error = { fallback() })
     }
@@ -324,7 +340,7 @@ private fun TeamCard(summary: TeamScheduleSummary, s: ScoresState, zone: ZoneId,
                 if (standing != null) {
                     val place = CourtsideScores.standingTable(team.league.label, group).rows.indexOf(standing) + 1
                     val standingLabel = listOfNotNull(standing.record.takeIf { it.isNotBlank() },
-                        group.name.takeIf { it.isNotBlank() && place > 0 }?.let { "#$place in $it" })
+                        group.name.takeIf { it.isNotBlank() && place > 0 }?.let { standingLabel(place, it) })
                     if (standingLabel.isNotEmpty()) Text(standingLabel.joinToString(" · "), fontSize = 8.sp, color = Dim)
                 }
             }
@@ -340,7 +356,9 @@ private fun TeamCard(summary: TeamScheduleSummary, s: ScoresState, zone: ZoneId,
                 }) }
             }
             if (summary.upcoming.size > 1) Text(summary.upcoming.drop(1).joinToString(" · ") {
-                val weekday = Instant.ofEpochMilli(it.startMs).atZone(zone).format(DateTimeFormatter.ofPattern("EEE"))
+                val date = Instant.ofEpochMilli(it.startMs).atZone(zone)
+                val daysAway = date.toLocalDate().toEpochDay() - Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
+                val weekday = date.format(DateTimeFormatter.ofPattern(if (daysAway in 0L..6L) "EEE" else "MMM d"))
                 "$weekday ${if (it.home) "vs" else "at"} ${it.opponentAbbr.ifBlank { it.opponent }}"
             }, fontSize = 8.sp, color = Dim)
         }
