@@ -1357,7 +1357,14 @@ class PreviewShots {
         compose.onNodeWithTag("game-day-card-NFL-1", useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionRight) }
         compose.mainClock.advanceTimeBy(500)
         assertNotEquals(ScoresState.YOURS, state.scores.tab)
-        compose.onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionLeft) }
+        // The new tab places focus on its first row after a short delay (ScoreList's LaunchedEffect); let pending
+        // work run as it would on the TV, then press Left from the row the app focused: NFL's first live game.
+        repeat(8) {
+            compose.mainClock.advanceTimeBy(100)
+            ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        compose.onNode(isFocused() and hasAnyDescendant(hasText("Raiders")), useUnmergedTree = true)
+            .performKeyInput { pressKey(Key.DirectionLeft) }
         compose.mainClock.advanceTimeBy(500)
         assertEquals(ScoresState.YOURS, state.scores.tab)
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -1366,7 +1373,9 @@ class PreviewShots {
         assertEquals(1, requests.count { it == "/api/tv/game" })
         assertEquals(1, requests.count { it == "/api/tv/scores" })
         assertEquals(if (withNotable) 1 else 2, requests.count { it == "/api/tv/notable" })
-        assertEquals(setOf("/api/tv/game", "/api/tv/notable", "/api/tv/scores", "/api/tv/standings"), requests.toSet())
+        // ravine#98: opening the panel loads Courtside's daily note once.
+        assertEquals(1, requests.count { it == "/api/tv/notes" })
+        assertEquals(setOf("/api/tv/game", "/api/tv/notable", "/api/tv/notes", "/api/tv/scores", "/api/tv/standings"), requests.toSet())
     }
 
     /** ravine#105: a final card dims the loser; a pregame card names the opponent from our side, then the channel. */
