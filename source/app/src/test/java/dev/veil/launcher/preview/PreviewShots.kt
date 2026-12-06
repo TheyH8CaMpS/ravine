@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
@@ -292,6 +293,149 @@ class PreviewShots {
                 AppEntry("fixture.signal", "Signal", null, native, Intent()),
             )
             state.apps.forEach(state::pin)
+        }
+    }
+
+    private fun wordmarkDock(count: Int): LauncherState {
+        File(context.filesDir, "wallpapers.json").writeText(
+            """[{"location":"Highlands","title":"Morning mist","author":"Preview studio","url_img":"https://preview/wall.jpg"}]""",
+        )
+        val names = listOf("Orbit", "Arc", "Vista", "Wave", "Atlas", "Echo", "Mint", "Nova", "Field", "Kite", "Peak", "Luma", "Port", "Lime")
+        return newState().also { state ->
+            state.apps = List(count) { i ->
+                val name = names[i]
+                val bitmap = Bitmap.createBitmap(260, 100, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xfff3d996.toInt() }
+                canvas.drawCircle(34f, 50f, 28f, paint)
+                paint.color = android.graphics.Color.WHITE
+                paint.textSize = 68f
+                paint.isFakeBoldText = true
+                canvas.drawText(name, 72f, 72f, paint)
+                AppEntry("fixture.wordmark$i", name, null, null, Intent(), bitmap.asImageBitmap())
+            }
+            state.apps.forEach(state::pin)
+        }
+    }
+
+    private fun dockButton(label: String) = compose.onNode(hasContentDescription(label) and hasClickAction())
+    private fun dockMark(label: String): Rect =
+        compose.onNode(hasContentDescription(label), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    private fun allAppsButton() = compose.onNode(hasText("All apps") and hasClickAction())
+
+    private fun captionCentre(): Float {
+        val top = compose.onNodeWithText("Highlands").fetchSemanticsNode().boundsInRoot.top
+        val bottom = compose.onNodeWithText("Photograph by Preview studio").fetchSemanticsNode().boundsInRoot.bottom
+        return (top + bottom) / 2
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun verifyFittingDock(count: Int, logoHeightPx: Float) {
+        val state = wordmarkDock(count)
+        val pins = state.pinnedApps
+        shoot("home-dock-$count", state) {
+            val caption = captionCentre()
+            val allApps = allAppsButton().fetchSemanticsNode().boundsInRoot
+            assertEquals("All apps centre", 960f, allApps.center.x, 8f)
+            val anchor = dockMark(pins.last().label)
+            dockButton(pins.first().label).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            compose.mainClock.advanceTimeBy(400)
+            val first = dockMark(pins.first().label)
+            // The later logo's position is independent of focus elsewhere in the row.
+            if (count > 2) assertEquals(anchor.center.x, dockMark(pins.last().label).center.x, 0.5f)
+            for (i in 1 until pins.lastIndex) {
+                dockButton(pins[i].label).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+                compose.mainClock.advanceTimeBy(400)
+                assertEquals("first mark shifted at item $i", first.center.x, dockMark(pins.first().label).center.x, 0.5f)
+            }
+            dockButton(pins.last().label).assertIsFocused()
+            assertEquals("All apps shifted", allApps, allAppsButton().fetchSemanticsNode().boundsInRoot)
+            assertEquals("resting logo height", logoHeightPx, first.height, 1f)
+            assertEquals("caption stayed put", caption, captionCentre(), 0f)
+            assertEquals("caption aligns with resting marks", first.center.y, caption, 6f)
+            val marks = pins.map { dockMark(it.label) }
+            assertTrue("first mark fully visible", first.left >= 0 && first.width >= logoHeightPx * 2.6f - 2)
+            assertTrue("pins stay left of centre", marks.all { it.left >= 0 && it.right < 960 })
+            assertTrue("pin marks do not overlap", marks.zipWithNext().all { (l, r) -> l.right <= r.left })
+        }
+        // Sample the gold dot in the first logo after focus has reached the last pin.
+        val first = dockMark(pins.first().label)
+        val frame = BitmapFactory.decodeFile(File(outDir, "home-dock-$count.png").path)
+        val dot = frame.getPixel((first.left + first.width * 34 / 260).toInt(), first.center.y.toInt())
+        assertTrue("first logo faded", android.graphics.Color.red(dot) > 195)
+        assertMarkAligned(frame, first, first.center.y)
+    }
+
+    private fun assertMarkAligned(frame: Bitmap, bounds: Rect, y: Float) {
+        val heading = compose.onNodeWithText("Continue watching").fetchSemanticsNode().boundsInRoot
+        val inkLeft = (bounds.left.toInt() until bounds.right.toInt()).first { x ->
+            val color = frame.getPixel(x, y.toInt())
+            maxOf(android.graphics.Color.red(color), android.graphics.Color.blue(color)) > 148
+        }
+        assertEquals("first visible mark edge lines up with heading", heading.left, inkLeft.toFloat(), 4f)
+    }
+
+    @Test fun twoPinnedLogosEndAtScreenCentre() = verifyFittingDock(2, 39.6f)
+    @Test fun fivePinnedLogosStayStillAcrossFocusMoves() = verifyFittingDock(5, 39.6f)
+    @Test fun tenPinnedLogosShrinkToFit() = verifyFittingDock(10, 29.7f)
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun smallSquarePackMarkLinesUpWithHeading() {
+        val state = wordmarkDock(2)
+        val square = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) }
+        val first = state.pinnedApps.first().copy(packIcon = square.asImageBitmap())
+        state.apps = listOf(first, state.pinnedApps.last())
+        val button = compose.onNode(hasText(first.label) and hasClickAction())
+        shoot("home-dock-square", state) {
+            button.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        }
+        val frame = BitmapFactory.decodeFile(File(outDir, "home-dock-square.png").path)
+        assertMarkAligned(frame, button.fetchSemanticsNode().boundsInRoot, captionCentre())
+        assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun stockDockKeepsItsSpacingAndEmptyDockKeepsAllAppsCentred() {
+        val state = newState()
+        fun slot(app: AppEntry) = compose.onNode(hasText(app.label) and hasClickAction())
+        val first = slot(state.pinnedApps.first())
+        shoot("home-dock-stock", state) {
+            first.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        }
+        val bounds = first.fetchSemanticsNode().boundsInRoot
+        val frame = BitmapFactory.decodeFile(File(outDir, "home-dock-stock.png").path)
+        // At density 2 the resting mark is centered 45 px below its slot's top.
+        assertMarkAligned(frame, bounds, bounds.top + 45)
+        for ((i, app) in state.pinnedApps.withIndex()) {
+            assertEquals(bounds.center.x + i * 148f, slot(app).fetchSemanticsNode().boundsInRoot.center.x, 1f)
+        }
+        assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
+        compose.runOnIdle { state.apps = emptyList() }
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun overflowingDockScrollsToAllAppsAndBack() {
+        val state = wordmarkDock(14)
+        val pins = state.pinnedApps
+        shoot("home-dock-overflow", state) {
+            for (app in pins) {
+                dockButton(app.label).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+                compose.mainClock.advanceTimeBy(400)
+            }
+            allAppsButton().assertIsFocused()
+            assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 8f)
+            allAppsButton().performKeyInput { pressKey(Key.DirectionLeft) }
+            for (i in pins.lastIndex downTo 1) {
+                compose.mainClock.advanceTimeBy(400)
+                dockButton(pins[i].label).assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            }
+            dockButton(pins.first().label).assertIsFocused()
+            compose.runOnIdle { state.startMove(pins.first()) }
+            compose.mainClock.advanceTimeBy(400)
+            dockButton(pins.first().label).performKeyInput { pressKey(Key.DirectionUp) }
+            dockButton(pins.first().label).assertIsFocused()
         }
     }
 

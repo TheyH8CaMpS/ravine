@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Constraints
@@ -619,12 +620,12 @@ fun dimColor() = LocalContentColor.current.copy(alpha = 0.72f)
  * the serif face. In move mode, arrows flank it.
  */
 @Composable
-fun AppPill(app: AppEntry, style: DockMarkStyle, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier, moving: Boolean = false) {
-    val wideWidth = app.widePackLogo?.let { logo ->
-        val aspect = (logo.width.toFloat() / logo.height).coerceAtMost(2.6f)
-        with(LocalDensity.current) { minOf(DOCK_ICON * aspect, logo.width.toDp()) }
-    }
-    DockItem(app.label, onClick, onLongClick, modifier, moving, wideWidth) { focused ->
+fun AppPill(
+    app: AppEntry, style: DockMarkStyle, onClick: () -> Unit, onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier, moving: Boolean = false, logoHeight: Dp = DOCK_LOGO_HEIGHT,
+) {
+    val logoWidth = with(LocalDensity.current) { dockLogoWidth(app, logoHeight) }
+    DockItem(app.label, onClick, onLongClick, modifier, moving, logoWidth, logoHeight) { focused ->
         if (style == DockMarkStyle.Plates && app.icon == null && app.packIcon == null) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(Veil.GlassStrong))
         } else {
@@ -672,6 +673,17 @@ fun AllAppsPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /** Dock sizes (PROJECT.md D56): icons ~18% smaller than the original 40 dp, item width narrowed to match. */
 internal val DOCK_ICON = 33.dp
 internal val DOCK_ITEM_WIDTH = 68.dp
+internal val DOCK_LOGO_HEIGHT = DOCK_ICON * 0.6f
+internal val DOCK_ITEM_TOP = 6.dp
+
+internal fun Density.dockLogoWidth(app: AppEntry, height: Dp): Dp? = app.widePackLogo?.let { logo ->
+    val aspect = (logo.width.toFloat() / logo.height).coerceAtMost(2.6f)
+    minOf(height * aspect, logo.width.toDp())
+}
+
+internal fun dockSlotWidth(logoWidth: Dp?, moving: Boolean): Dp =
+    if (logoWidth == null) DOCK_ITEM_WIDTH else logoWidth + (if (moving) 28.dp else 0.dp)
+
 /** The All apps grid glyph, kept in proportion with the icons (was 18 dp at 40 dp). */
 internal val DOCK_GLYPH = 15.dp
 
@@ -683,6 +695,7 @@ private fun DockItem(
     modifier: Modifier,
     moving: Boolean = false,
     wideWidth: Dp? = null,
+    logoHeight: Dp = DOCK_ICON,
     icon: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -702,7 +715,7 @@ private fun DockItem(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
     ) {
         Column(
-            Modifier.width(iconWidth + (DOCK_ITEM_WIDTH - DOCK_ICON)).padding(top = 6.dp, bottom = 2.dp),
+            Modifier.width(dockSlotWidth(wideWidth, moving)).padding(top = DOCK_ITEM_TOP, bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -713,7 +726,12 @@ private fun DockItem(
                             translationY = lift.toPx()
                             alpha = if (focused || moving) 1f else 0.85f
                         },
-                ) { icon(focused || moving) }
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(iconWidth, if (wideWidth == null) DOCK_ICON else logoHeight)) {
+                        icon(focused || moving)
+                    }
+                }
                 if (moving) Icon(VeilIcons.Right, contentDescription = "Move right", modifier = Modifier.size(10.dp), tint = Veil.Text)
             }
             Box(

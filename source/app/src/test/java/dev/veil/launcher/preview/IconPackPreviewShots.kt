@@ -200,7 +200,7 @@ class IconPackPreviewShots {
             val mark = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
             return AppEntry(label, label, null, null, Intent(), mark)
         }
-        val entries = listOf(entry("square", 160, 160), entry("wide", 500, 100), entry("small", 100, 40))
+        val entries = listOf(entry("square", 160, 160), entry("wide", 500, 100), entry("small", 48, 16))
         compose.setContent {
             Row {
                 entries.forEach {
@@ -210,9 +210,9 @@ class IconPackPreviewShots {
         }
         fun slot(label: String) = compose.onNodeWithTag(label).fetchSemanticsNode().size.width
         val density = context.resources.displayMetrics.density
-        val sidePadding = slot("square") - 33 * density
-        assertEquals(sidePadding + 33 * 2.6f * density, slot("wide").toFloat(), 1f)
-        assertEquals(sidePadding + 100, slot("small").toFloat(), 1f)
+        assertEquals(68 * density, slot("square").toFloat(), 1f)
+        assertEquals(33 * 0.6f * 2.6f * density, slot("wide").toFloat(), 1f)
+        assertEquals(48, slot("small"))
     }
 
     @Test fun drawerReplacesOnlyMappedBanners() {
