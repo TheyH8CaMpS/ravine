@@ -282,7 +282,7 @@ private fun OffDayRow(summary: TeamScheduleSummary, context: android.content.Con
 
 @Composable
 private fun Tab(label: String, selected: Boolean, modifier: Modifier) {
-    Column(modifier.padding(horizontal = 7.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.padding(horizontal = 4.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, maxLines = 1, softWrap = false, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, color = if (selected) Veil.Text else Dim)
         Box(Modifier.padding(top = 2.dp).width(14.dp).height(1.dp).background(if (selected) Veil.Accent else Color.Transparent))
     }

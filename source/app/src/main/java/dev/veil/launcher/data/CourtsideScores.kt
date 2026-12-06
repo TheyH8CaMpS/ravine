@@ -64,7 +64,7 @@ object CourtsideScores {
 
     /** Leagues in the order the tabs show them. */
     val LEAGUE_ORDER = listOf("NFL", "NBA", "NHL", "NCAAF", "MLB", "WNBA", "EPL", "MLS", "UFC")
-    fun leagueLabel(league: String) = when (league) { "NCAAF" -> "College"; "EPL" -> "Premier League"; else -> league }
+    fun leagueLabel(league: String) = when (league) { "NCAAF" -> "CFB"; "EPL" -> "Premier League"; else -> league }
 
     private fun JSONArray?.objects(): List<JSONObject> =
         if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
