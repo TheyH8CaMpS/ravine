@@ -1306,13 +1306,76 @@ class PreviewShots {
         audio.forEach { assertNull(it.lastAudioFocusRequest) }
     }
 
+    @Test fun scoresGameDayCards() = gameDayCardsPreview(true)
+    @Test fun scoresGameDayCardsWithoutNotable() = gameDayCardsPreview(false)
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun gameDayCardsPreview(withNotable: Boolean) {
+        val next = System.currentTimeMillis() + 3 * 86_400_000L
+        GameDay.source = object : GameSource {
+            override fun schedule(team: Team) = if (team == MyTeams.DODGERS) listOf(
+                Game("future", team, "Padres", "SD", true, next, Game.State.PRE, "", null, null, null),
+            ) else emptyList()
+            override fun refresh(game: Game): Game? = null
+        }
+        GameDay.tick(context)
+        val requests = ConcurrentLinkedQueue<String>()
+        val state = scoresState()
+        val original = state.scores.fetcher
+        state.scores.fetcher = { path ->
+            requests.add(path.substringBefore('?'))
+            when {
+                path.startsWith("/api/tv/notable") -> if (withNotable) notableJson else "[]"
+                path.startsWith("/api/tv/standings") -> """{"standings":{"groups":[]}}"""
+                else -> original(path)
+            }
+        }
+        shoot(if (withNotable) "scores-game-day-cards" else "scores-game-day-no-notable", state) { it.scores.show() }
+        compose.onNodeWithTag("game-day-card-NFL-1", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("game-day-card-NBA-3", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("team-card-dodgers", useUnmergedTree = true).assertIsDisplayed()
+        if (withNotable) {
+            compose.onNodeWithText("Luka Doncic · 34 PTS · 12 REB · 11 AST", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(1, compose.onAllNodes(hasText("Luka Doncic", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+        } else compose.onNodeWithText("Luka Doncic", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        val first = compose.onNodeWithTag("game-day-card-NFL-1", useUnmergedTree = true)
+        first.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals("NFL-1", state.scores.game?.id)
+        repeat(10) {
+            ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            Thread.sleep(10)
+        }
+        assertTrue("/api/tv/game" in requests)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.mainClock.advanceTimeBy(500)
+        assertNull(state.scores.game)
+        repeat(8) {
+            compose.mainClock.advanceTimeBy(100)
+            ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        compose.onNodeWithTag("game-day-card-NFL-1", useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionRight) }
+        compose.mainClock.advanceTimeBy(500)
+        assertNotEquals(ScoresState.YOURS, state.scores.tab)
+        compose.onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(ScoresState.YOURS, state.scores.tab)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.mainClock.advanceTimeBy(500)
+        assertFalse(state.scores.open)
+        assertEquals(1, requests.count { it == "/api/tv/game" })
+        assertEquals(1, requests.count { it == "/api/tv/scores" })
+        assertEquals(if (withNotable) 1 else 2, requests.count { it == "/api/tv/notable" })
+        assertEquals(setOf("/api/tv/game", "/api/tv/notable", "/api/tv/scores", "/api/tv/standings"), requests.toSet())
+    }
+
     @Test fun scoresButton() = shoot("scores-button", scoresState())
     @Test fun scoresList() {
         shoot("scores-list", scoresState()) { it.scores.show() }
         val requests = logoRequests.values.toList()
         assertTrue("Scores requests the fixture team logos", requests.isNotEmpty())
         for (request in requests) {
-            assertLogoRequest(request, drawnPx = 26)
+            assertLogoRequest(request, drawnPx = 44)
         }
     }
     @Test fun scoresMoreChannelLabels() {
