@@ -78,6 +78,7 @@ class ScoresState internal constructor(
         listOf(YOURS) +
             CourtsideScores.LEAGUE_ORDER.filter { l -> l !in MORE_LEAGUES && games.any { it.league == l } } +
             (if (games.any { it.league in MORE_LEAGUES }) listOf(MORE) else emptyList()) +
+            YESTERDAY +
             (if (notable.isNotEmpty()) listOf(NOTABLE) else emptyList()) +
             STANDINGS
     var tab by mutableStateOf(YOURS)
@@ -85,6 +86,7 @@ class ScoresState internal constructor(
     fun gamesFor(tab: String): List<Score> = when (tab) {
         YOURS -> games.filter { it.favorite }
         MORE -> games.filter { it.league in MORE_LEAGUES }
+        YESTERDAY -> yesterdayLeagues().flatMap { it.second }
         else -> games.filter { it.league == tab }
     }
 
@@ -115,12 +117,52 @@ class ScoresState internal constructor(
     private var notableFor: LocalDate? = null // the day the lines were loaded on
     private var notableLoaded = 0L
 
+    /** Yesterday's finals (ravine#100): loaded when the tab is first opened, then at most every 10 minutes. */
+    var yesterday by mutableStateOf<List<Score>>(emptyList())
+        private set
+    var yesterdayFailed by mutableStateOf(false)
+        private set
+    /** True once a load for the current yesterday has answered (finals or none). */
+    var yesterdayLoaded by mutableStateOf(false)
+        private set
+    private var yesterdayFor: LocalDate? = null
+    private var yesterdayAt = 0L
+    private var yesterdayRequest: Job? = null
+
     fun show() {
         open = true
         clearGame()
         restoreToday()
         refresh()
         loadNotable()
+        if (tab == YESTERDAY) loadYesterday()
+    }
+
+    fun loadYesterday(now: Long = System.currentTimeMillis()) {
+        val day = today().minusDays(1)
+        if (yesterdayRequest?.isActive == true) return
+        if (yesterdayFor == day && !yesterdayFailed && now - yesterdayAt < 10 * 60_000L) return
+        if (yesterdayFor != day) { yesterday = emptyList(); yesterdayLoaded = false }
+        yesterdayFor = day
+        yesterdayAt = now
+        yesterdayFailed = false
+        yesterdayRequest = scope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching { fetcher(scoresPath(day))?.let { CourtsideScores.parseScores(it) } }.getOrNull()
+            }
+            yesterdayRequest = null
+            if (yesterdayFor != day) return@launch
+            if (parsed == null) yesterdayFailed = true
+            else { yesterday = parsed.filter { it.final }; yesterdayLoaded = true }
+        }
+    }
+
+    /** Yesterday's finals by league, in the league tabs' order, the owner's teams first within a league. */
+    fun yesterdayLeagues(): List<Pair<String, List<Score>>> {
+        val order = CourtsideScores.LEAGUE_ORDER.filter { it !in MORE_LEAGUES } + CourtsideScores.LEAGUE_ORDER.filter { it in MORE_LEAGUES }
+        return yesterday.groupBy { it.league }.toList()
+            .sortedBy { (league, _) -> order.indexOf(league).let { if (it < 0) Int.MAX_VALUE else it } }
+            .map { (league, gs) -> league to gs.sortedByDescending { it.favorite } }
     }
 
     /** Lines only change as games finish: loaded on open, at most every 10 minutes. */
@@ -264,9 +306,10 @@ class ScoresState internal constructor(
         return try { withTimeoutOrNull(pageTimeoutMs) { request.await() } } finally { request.cancel() }
     }
 
-    fun selectTab(t: String) {
+    fun selectTab(t: String, now: Long = System.currentTimeMillis()) {
         tab = t
         if (t == STANDINGS) loadStandings()
+        if (t == YESTERDAY) loadYesterday(now)
     }
 
     private val STANDINGS_LEAGUES = listOf("NFL", "NBA", "NCAAF", "MLB")
@@ -307,6 +350,7 @@ class ScoresState internal constructor(
         const val YOURS = "Your teams"
         const val STANDINGS = "Standings"
         const val NOTABLE = "Notable"
+        const val YESTERDAY = "Yesterday"
         val ZONE: ZoneId = ZoneId.of("America/Los_Angeles")
     }
 }
