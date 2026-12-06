@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.veil.launcher.data.AppEntry
 import dev.veil.launcher.data.CourtsideGuide
+import dev.veil.launcher.data.CourtsideScores
 import dev.veil.launcher.data.Game
 import dev.veil.launcher.data.GameDay
 import dev.veil.launcher.viz.VizPresets
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 
 /** Game day on Home (PROJECT.md D27–D31, D35): the strip's game, the teams, where games are watched. */
 class GameDayState(
@@ -30,6 +32,7 @@ class GameDayState(
     /** The game on the strip: next start today, live score, or a recent final. */
     var game by mutableStateOf<Game?>(GameDay.current)
         private set
+    private var cachedSchedules by mutableStateOf(GameDay.cachedSchedules)
     private var busy = false
 
     fun tick() {
@@ -38,6 +41,7 @@ class GameDayState(
         scope.launch {
             try {
                 game = withContext(Dispatchers.IO) { runCatching { GameDay.tick(context) }.getOrNull() }
+                cachedSchedules = GameDay.cachedSchedules
                 onWallpaperChange()
             } finally { busy = false }
         }
@@ -45,6 +49,9 @@ class GameDayState(
 
     var teams by mutableStateOf(GameDay.enabledTeams(context))
         private set
+
+    internal fun offDaySummaries(now: Long, zone: ZoneId, scoresToday: List<CourtsideScores.Score>) =
+        GameDay.offDaySummaries(cachedSchedules, teams, now, zone, scoresToday)
 
     fun toggleTeam(key: String) {
         teams = if (key in teams) teams - key else teams + key
