@@ -66,6 +66,7 @@ import dev.veil.launcher.data.MyTeams
 import dev.veil.launcher.data.Team
 import dev.veil.launcher.data.Updates
 import dev.veil.launcher.data.WatchItem
+import dev.veil.launcher.data.WallpaperRotation
 import dev.veil.launcher.data.YouTubeShows
 import dev.veil.launcher.state.ScoresState
 import dev.veil.launcher.ui.Themes
@@ -721,9 +722,29 @@ class PreviewShots {
     // The menu normally opens when its wordmark has focus; here it's opened directly once Home has settled.
     @Test fun menu() = shoot("menu", newState()) { it.veilMenuOpen = true }
 
+    private fun photoMenuState(): LauncherState {
+        File(context.filesDir, "wallpapers.json").writeText(
+            """[{"id":"forest","title":"Fog in the valley","mood":"moody-green","url":"https://preview/wall.jpg"},
+                {"id":"ridge","title":"Mountain ridge","mood":"landscape","url":"https://preview/la.jpg"}]""",
+        )
+        return newState()
+    }
+
+    @Test fun photoMenuHasChoicesByDayAndNightInEverySeason() {
+        val photos = photoMenuState().walls.library.all
+        for (month in listOf(1, 4, 7, 10)) {
+            for (night in listOf(false, true)) {
+                val rotation = WallpaperRotation(LocalDate.of(2026, month, 15), night, team = null, moment = null)
+                val choices = rotation.order(photos)
+                assertTrue("Expected two photos for $rotation", choices.distinctBy { it.url }.size >= 2)
+                assertTrue("Expected two titles for $rotation", choices.distinctBy { it.title }.size >= 2)
+            }
+        }
+    }
+
     @OptIn(ExperimentalTestApi::class)
     @Test fun menuNextPhotoShowsTheCurrentPhoto() {
-        val state = newState()
+        val state = photoMenuState()
         shoot("menu-next-photo", state) { it.veilMenuOpen = true }
         val before = requireNotNull(state.walls.current)
         val nextPhoto = hasText("Next photo") and hasClickAction()
@@ -738,11 +759,7 @@ class PreviewShots {
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun wallpaperVotesPersistAndClearFromTheRemote() {
-        File(context.filesDir, "wallpapers.json").writeText(
-            """[{"id":"forest","title":"Fog in the valley","mood":"moody-green","url":"https://preview/wall.jpg"},
-                {"id":"ridge","title":"Mountain ridge","mood":"landscape","url":"https://preview/la.jpg"}]""",
-        )
-        val state = newState()
+        val state = photoMenuState()
         shoot("photo-votes-overview", state) { it.veilMenuOpen = true }
         fun button(label: String) = compose.onNode(hasText(label) and hasClickAction())
         fun key(label: String, key: Key) {
