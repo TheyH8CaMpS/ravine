@@ -992,6 +992,34 @@ class PreviewShots {
             assertLogoRequest(request, drawnPx = 26)
         }
     }
+    @Test fun scoresMoreChannelLabels() {
+        val matchup = "Maple Leafs @ Hurricanes"
+        val station = "Monumental Sports Network Alternate"
+        val board = """{"games":[
+            {"id":"NHL-1","league":"NHL","state":"in","status":"2nd","channel":{"name":"$matchup"},
+             "teams":[${team("1", "TOR", "Toronto Maple Leafs", "24529b", "1")},${team("2", "CAR", "Carolina Hurricanes", "bb2337", "2")}]},
+            {"id":"MLS-2","league":"MLS","state":"in","status":"67'","channel":{"name":"$station","number":"642"},
+             "teams":[${team("3", "CLB", "Columbus Crew", "f2cb39", "4")},${team("4", "NE", "New England Revolution", "c63349", "0")}]},
+            {"id":"EPL-3","league":"EPL","state":"in","status":"71'","channel":{"name":"Spectrum SportsNet LA","number":"512"},
+             "teams":[${team("5", "WOL", "Wolverhampton Wanderers", "e5b53a", "3")},${team("6", "BHA", "Brighton & Hove Albion", "4586cd", "5")}]}
+        ]}"""
+        val state = scoresState(board = board)
+        state.scores.show()
+        shoot("scores-more-channels", state) { s ->
+            assertTrue("More tab loaded", "More" in s.scores.tabs)
+            s.scores.selectTab("More")
+        }
+        compose.onNodeWithText(matchup, substring = true).assertDoesNotExist()
+        for ((label, score) in listOf("642 · $station" to "4", "512 · Spectrum SportsNet LA" to "3")) {
+            val channel = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            val rightOfScore = compose.onNodeWithText(score, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.right
+            assertTrue("Station and score have a visible gutter", channel.fetchSemanticsNode().boundsInRoot.left - rightOfScore >= 8f)
+            val layouts = mutableListOf<TextLayoutResult>()
+            channel.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("Only the long station needs an ellipsis", label == "642 · $station", layouts.single().isLineEllipsized(0))
+        }
+    }
+
     @Test fun scoresNfl() = shoot("scores-nfl", scoresState()) { it.scores.show(); it.scores.selectTab("NFL") }
     @Test fun scoresNba() = shoot("scores-nba", scoresState()) { it.scores.show(); it.scores.selectTab("NBA") }
     @Test fun scoresNotable() = shoot("scores-notable", scoresState()) { it.scores.show(); it.scores.selectTab("Notable") }

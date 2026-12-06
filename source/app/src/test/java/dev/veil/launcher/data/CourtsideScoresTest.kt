@@ -30,6 +30,23 @@ class CourtsideScoresTest {
         assertEquals("Raiders", live.team("13")?.name)
     }
 
+    @Test fun channelOmitsMatchupTitlesButKeepsStations() {
+        fun channel(name: String): String? {
+            val board = """{"games":[{"channel":{"name":"$name","number":"512"},"teams":[
+                {"name":"Maple Leafs","abbr":"TOR"},{"name":"Hurricanes","abbr":"CAR"}]}]}"""
+            return CourtsideScores.parseScores(board).single().channel
+        }
+
+        for (title in listOf("Maple Leafs @ Hurricanes", "Carolina Hurricanes at Toronto Maple Leafs",
+                             "tor vs. CAR", "Hurricanes v TOR", "NHL: TOR@CAR HD")) {
+            assertNull(title, channel(title))
+        }
+        assertEquals("512 · Spectrum SportsNet LA", channel("US: Spectrum SportsNet LA FHD"))
+        assertEquals("512 · Hurricanes TV", channel("Hurricanes TV"))
+        assertEquals("512 · TOR at Boston", channel("TOR at Boston"))
+        assertEquals("512 · Motors at Cardiff", channel("Motors at Cardiff"))
+    }
+
     @Test fun parsesDetailAndStandings() {
         val d = CourtsideScores.parseDetail(
             """{"teamIds":["13","7"],"compare":[{"label":"Total Yards","values":["288","311"],"bars":[93,100],"winner":"home"},{"label":"Possession","values":["19:02","20:46"]}],

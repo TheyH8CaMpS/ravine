@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -303,14 +304,15 @@ private fun GameRow(g: Score, context: android.content.Context, modifier: Modifi
                         )
                     }
                 }
+                Spacer(Modifier.width(8.dp))
             }
-            Column(Modifier.width(92.dp), horizontalAlignment = Alignment.End) {
+            Column(Modifier.width(112.dp), horizontalAlignment = Alignment.End) {
                 if (showLeague) Text(CourtsideScores.leagueLabel(g.league), fontSize = 7.sp, color = Dim, maxLines = 1)
                 Text(
                     statusText(context, g), fontSize = 7.sp, fontWeight = FontWeight.Bold,
                     color = if (live) Live else Veil.Text, maxLines = 1,
                 )
-                (g.channel ?: if (g.final) null else null)?.let {
+                g.channel?.let {
                     Text(it, fontSize = 6.5.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -563,7 +565,11 @@ private fun androidx.compose.foundation.layout.ColumnScope.GamePage(state: Launc
                 .onPreviewKeyEvent { scrollAtEnd(it, atTop = true, atBottom = true) },
         ) {
             Text("▶  Watch in ${state.gameDay.watchWithLabel}", fontSize = 8.sp, fontWeight = FontWeight.Bold)
-            g.channel?.let { Text("   $it", fontSize = 7.sp, modifier = Modifier.graphicsAlpha(0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            g.channel?.let {
+                Spacer(Modifier.width(5.dp))
+                Text(it, fontSize = 7.sp, modifier = Modifier.widthIn(max = 140.dp).graphicsAlpha(0.65f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
     if (s.detailFailed) NoteRow(SCORE_LOAD_FAILED, Modifier.focusRequester(retry), s::refreshDetail)
