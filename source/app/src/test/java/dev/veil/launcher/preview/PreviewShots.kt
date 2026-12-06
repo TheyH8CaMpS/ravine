@@ -66,6 +66,7 @@ import dev.veil.launcher.data.Team
 import dev.veil.launcher.data.Updates
 import dev.veil.launcher.data.WatchItem
 import dev.veil.launcher.data.YouTubeShows
+import dev.veil.launcher.state.ScoresState
 import dev.veil.launcher.ui.Themes
 import dev.veil.launcher.ui.VeilApp
 import dev.veil.launcher.ui.VeilTheme
@@ -1047,7 +1048,11 @@ class PreviewShots {
                 val (next, last) = opponents.getValue(team.key)
                 val final = Game("${team.key}-last", team, last, "", true, start(-3), Game.State.FINAL, "Final", 24, 21, null)
                 val upcoming = Game("${team.key}-next", team, next, "", false, start(3), Game.State.PRE, "", null, null, null)
-                return if (seasonOver && team == MyTeams.DODGERS) listOf(final) else listOf(final, upcoming)
+                return when {
+                    team != MyTeams.DODGERS -> listOf(final, upcoming)
+                    seasonOver -> listOf(final)
+                    else -> listOf(upcoming)
+                }
             }
             override fun refresh(game: Game): Game? {
                 scheduleRequests.add("refresh")
@@ -1067,13 +1072,25 @@ class PreviewShots {
             val (next, last) = opponents.getValue(team.key)
             val expectedNext = if (seasonOver && team == MyTeams.DODGERS) "Season over" else "at $next"
             compose.onNodeWithText(expectedNext, substring = true, useUnmergedTree = true).assertIsDisplayed()
-            compose.onNodeWithText("W 24–21 vs $last", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            if (team != MyTeams.DODGERS || seasonOver) {
+                compose.onNodeWithText("W 24–21 vs $last", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            }
         }
+        val lastLines = compose.onAllNodes(hasText("Last  ·  ", substring = true), useUnmergedTree = true)
+        assertEquals(if (seasonOver) 3 else 2, lastLines.fetchSemanticsNodes().size)
+        compose.onNodeWithText("Result unavailable", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("No games today.", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(MyTeams.all.map { it.key }, scheduleRequests.toList())
         assertEquals(listOf("/api/tv/notable", "/api/tv/scores"), scoreRequests.sorted())
         compose.onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionRight) }
         assertEquals(state.scores.tabs[1], state.scores.tab)
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionLeft) }
+        assertEquals(ScoresState.YOURS, state.scores.tab)
+        compose.mainClock.advanceTimeBy(400)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.mainClock.advanceTimeBy(150)
+        assertFalse(state.scores.open)
     }
 
     @Test fun scoresNfl() = shoot("scores-nfl", scoresState()) { it.scores.show(); it.scores.selectTab("NFL") }

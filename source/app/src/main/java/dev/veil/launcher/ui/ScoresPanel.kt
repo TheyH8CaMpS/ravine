@@ -265,7 +265,7 @@ private fun OffDayRow(summary: TeamScheduleSummary, context: android.content.Con
             else -> "L"
         }
         "$outcome ${game.ourScore}–${game.theirScore} ${if (game.home) "vs" else "at"} ${game.opponent}"
-    } ?: "Result unavailable"
+    }
     Row(
         Modifier.fillMaxWidth().padding(top = 7.dp).clip(RoundedCornerShape(7.dp))
             .background(Veil.Text.copy(alpha = 0.05f)).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -275,7 +275,7 @@ private fun OffDayRow(summary: TeamScheduleSummary, context: android.content.Con
         Text(summary.team.name, Modifier.width(70.dp), color = Color(summary.team.color), fontSize = 11.sp, fontWeight = FontWeight.Bold)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("Next  ·  $next", style = Type.Body, color = Veil.Text, fontSize = 9.sp)
-            Text("Last  ·  $last", style = Type.Body, color = Dim, fontSize = 9.sp)
+            if (last != null) Text("Last  ·  $last", style = Type.Body, color = Dim, fontSize = 9.sp)
         }
     }
 }
