@@ -146,6 +146,23 @@ class ScoresStateTest {
         assertFalse(game.copy(state = "post").canWatch)
     }
 
+    @Test fun lastGameOpensOnlyTheMatchingCachedPageWithoutAnotherRequest() {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val s = ScoresState(CoroutineScope(Dispatchers.Unconfined), { calls.incrementAndGet(); "{}" },
+            { true }, ScoresCache(tmp.newFile("detail.json")))
+        val final = CourtsideScores.parseScores(board("NBA-1")).single().copy(state = "post")
+        val schedule = dev.veil.launcher.data.Game(final.eventId, dev.veil.launcher.data.MyTeams.LAKERS,
+            "Jazz", "UTA", true, final.startMs, dev.veil.launcher.data.Game.State.FINAL, "Final", 90, 85, null)
+        assertNull(s.cachedPage(schedule))
+        s.openGame(final)
+        waitUntil { s.cachedPage(schedule) != null }
+        s.back()
+        assertNull(s.cachedPage(schedule.copy(id = "other")))
+        s.openCached(requireNotNull(s.cachedPage(schedule)))
+        assertEquals(final, s.game)
+        assertEquals(1, calls.get())
+    }
+
     @Test fun detailTimesOutEvenWhileTheNetworkCallIsStillBlocked() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

@@ -1327,30 +1327,30 @@ class PreviewShots {
         }
     }
 
-    @Test fun scoresOffDay() = scoresOffDayPreview(seasonOver = false)
-
-    @Test fun scoresSeasonOver() = scoresOffDayPreview(seasonOver = true)
+    @Test fun scoresOffDay() = scoresOffDayPreview()
+    @Test fun scoresSeasonOver() = scoresOffDayPreview(quietTeams = 1)
+    @Test fun scoresAllOutOfSeason() = scoresOffDayPreview(quietTeams = 3)
 
     @OptIn(ExperimentalTestApi::class)
-    private fun scoresOffDayPreview(seasonOver: Boolean) {
+    private fun scoresOffDayPreview(quietTeams: Int = 0) {
         val scheduleRequests = ConcurrentLinkedQueue<String>()
         val scoreRequests = ConcurrentLinkedQueue<String>()
         val today = LocalDate.now()
         val zone = ZoneId.systemDefault()
         fun start(days: Long) = today.plusDays(days).atTime(19, 0).atZone(zone).toInstant().toEpochMilli()
-        val opponents = mapOf("dodgers" to ("Padres" to "Giants"), "lakers" to ("Kings" to "Hornets"), "raiders" to ("Broncos" to "Chiefs"))
+        val opponents = mapOf("dodgers" to ("Padres" to "SD"), "lakers" to ("Kings" to "SAC"), "raiders" to ("Broncos" to "DEN"))
         GameDay.decorateWithCourtside = false
         GameDay.source = object : GameSource {
             override fun schedule(team: Team): List<Game> {
                 scheduleRequests.add(team.key)
-                val (next, last) = opponents.getValue(team.key)
-                val final = Game("${team.key}-last", team, last, "", true, start(-3), Game.State.FINAL, "Final", 24, 21, null)
-                val upcoming = Game("${team.key}-next", team, next, "", false, start(3), Game.State.PRE, "", null, null, null)
-                return when {
-                    team != MyTeams.DODGERS -> listOf(final, upcoming)
-                    seasonOver -> listOf(final)
-                    else -> listOf(upcoming)
-                }
+                val (name, abbr) = opponents.getValue(team.key)
+                val next = Game("next", team, name, abbr, false, start(3), Game.State.PRE, "", null, null, null,
+                    teamLogo = "fixture/logo/${team.name.take(2)}-888888.png".takeIf { quietTeams == 0 },
+                    opponentLogo = "fixture/logo/$abbr-444444.png".takeIf { quietTeams == 0 })
+                if (MyTeams.all.indexOf(team) < quietTeams) return if (team == MyTeams.DODGERS) listOf(next.copy(startMs = start(31))) else emptyList()
+                val finals = (1..5).map { next.copy(id = "past-$it", startMs = start(-it.toLong()), state = Game.State.FINAL,
+                    ourScore = if (it % 2 == 1) 24 else 20, theirScore = 21) }
+                return finals + (0..3).map { next.copy(id = "future-$it", startMs = start(3L + it * 7)) }
             }
             override fun refresh(game: Game): Game? {
                 scheduleRequests.add("refresh")
@@ -1358,28 +1358,64 @@ class PreviewShots {
             }
         }
         GameDay.tick(context)
-        val state = scoresState(board = """{"games":[]}""").also {
+        val state = scoresState(board = """{"games":[]}""", standings = mapOf("NFL" to nflConference, "NBA" to nbaConference))
+
+        val name = when (quietTeams) {
+            0 -> "scores-off-day"
+            1 -> "scores-season-over"
+            else -> "scores-all-out-of-season"
+        }
+        shoot(name, state) {
             it.scores.fetcher = { path ->
-                scoreRequests.add(path.substringBefore('?'))
-                if (path.startsWith("/api/tv/scores")) """{"games":[]}""" else notableJson
+                scoreRequests.add(path)
+                when {
+                    path.startsWith("/api/tv/scores") -> """{"games":[]}"""
+                    path.contains("league=NFL") -> nflConference
+                    path.contains("league=NBA") -> nbaConference
+                    path.contains("league=MLB") -> """{"standings":{"groups":[]}}"""
+                    else -> notableJson
+                }
+            }
+            it.scores.show()
+        }
+        if (quietTeams == 0) {
+            compose.onNodeWithText("6-5 · 7th in AFC", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("10-5 · 4th in West", useUnmergedTree = true).assertIsDisplayed()
+        }
+        for (team in MyTeams.all.take(quietTeams)) {
+            val label = if (team == MyTeams.DODGERS) "Dodgers · Opening Day" else "${team.name} · Season over"
+            compose.onNodeWithText(label, substring = true, useUnmergedTree = true).assertIsDisplayed()
+        }
+        val cards = MyTeams.all.drop(quietTeams)
+        for ((index, team) in cards.withIndex()) {
+            val card = compose.onNodeWithTag("team-card-${team.key}", useUnmergedTree = true)
+            card.assertIsFocused()
+            val (opponent, abbr) = opponents.getValue(team.key)
+            compose.onNodeWithText("Next  ·  at $opponent", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("W 24–21 at $opponent", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            if (quietTeams == 0) {
+                val request = requireNotNull(logoRequests["fixture/logo/$abbr-444444.png"])
+                assertTrue(request.networkCachePolicy.readEnabled)
+            } else if (team == MyTeams.LAKERS) compose.onNodeWithText(abbr, useUnmergedTree = true).assertIsDisplayed()
+            val following = listOf(10L, 17L, 24L).joinToString(" · ") {
+                today.plusDays(it).format(java.time.format.DateTimeFormatter.ofPattern("MMM d")) + " at $abbr"
+            }
+            compose.onNodeWithText(following, useUnmergedTree = true).assertIsDisplayed()
+            if (index < cards.lastIndex) {
+                card.performKeyInput { pressKey(Key.DirectionDown) }
+                compose.mainClock.advanceTimeBy(160)
             }
         }
-        shoot(if (seasonOver) "scores-season-over" else "scores-off-day", state) { it.scores.show() }
-        for (team in MyTeams.all) {
-            compose.onNodeWithText(team.name, useUnmergedTree = true).assertIsDisplayed()
-            val (next, last) = opponents.getValue(team.key)
-            val expectedNext = if (seasonOver && team == MyTeams.DODGERS) "Season over" else "at $next"
-            compose.onNodeWithText(expectedNext, substring = true, useUnmergedTree = true).assertIsDisplayed()
-            if (team != MyTeams.DODGERS || seasonOver) {
-                compose.onNodeWithText("W 24–21 vs $last", substring = true, useUnmergedTree = true).assertIsDisplayed()
-            }
+        if (cards.size > 1) {
+            compose.onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionUp) }
+            compose.mainClock.advanceTimeBy(160)
+            compose.onNodeWithTag("team-card-${cards[cards.lastIndex - 1].key}", useUnmergedTree = true).assertIsFocused()
         }
-        val lastLines = compose.onAllNodes(hasText("Last  ·  ", substring = true), useUnmergedTree = true)
-        assertEquals(if (seasonOver) 3 else 2, lastLines.fetchSemanticsNodes().size)
         compose.onNodeWithText("Result unavailable", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("No games today.", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(MyTeams.all.map { it.key }, scheduleRequests.toList())
-        assertEquals(listOf("/api/tv/notable", "/api/tv/scores"), scoreRequests.sorted())
+        assertEquals(if (quietTeams == 3) emptySet<String>() else cards.map { it.league.label }.toSet(),
+            scoreRequests.filter { it.startsWith("/api/tv/standings") }.map { it.substringAfter("league=") }.toSet())
         compose.onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.DirectionRight) }
         assertEquals(state.scores.tabs[1], state.scores.tab)
         compose.mainClock.advanceTimeBy(400)

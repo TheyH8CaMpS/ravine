@@ -103,7 +103,7 @@ class ScoresState internal constructor(
     var standingsFailed by mutableStateOf(false)
         private set
     private var standingsRequest: Job? = null
-    private var standingsLoaded = 0L
+    private val standingsLoaded = mutableMapOf<String, Long>()
 
     /** Courtside's Notable lines (ravine#22): today's, or last night's while today has none yet. Up to 8. */
     var notable by mutableStateOf<List<CourtsideScores.Notable>>(emptyList())
@@ -219,6 +219,18 @@ class ScoresState internal constructor(
         }
     }
 
+    // Keep only the most recently viewed final for each supported home team.
+    private val lastPages = mutableMapOf<String, Pair<Score, CourtsideScores.Detail>>()
+
+    internal fun cachedPage(g: dev.veil.launcher.data.Game?) =
+        g?.let { lastPages[it.team.key]?.takeIf { page -> page.first.eventId == it.id } }
+
+    internal fun openCached(page: Pair<Score, CourtsideScores.Detail>) {
+        clearGame()
+        game = page.first
+        detail = page.second
+    }
+
     fun openGame(g: Score) {
         clearGame()
         game = g
@@ -236,7 +248,12 @@ class ScoresState internal constructor(
             }
             detailRequest = null
             if (game?.id == g.id) {
-                if (result != null) detail = result else detailFailed = true
+                if (result != null) {
+                    detail = result
+                    if (g.final) dev.veil.launcher.data.MyTeams.all.filter {
+                        it.league.label == g.league && g.team(it.espnId) != null
+                    }.forEach { lastPages[it.key] = g to result }
+                } else detailFailed = true
             }
         }
     }
@@ -252,15 +269,17 @@ class ScoresState internal constructor(
         if (t == STANDINGS) loadStandings()
     }
 
+    private val STANDINGS_LEAGUES = listOf("NFL", "NBA", "NCAAF", "MLB")
+
     /** Standings change slowly: loaded at most every 10 minutes. */
-    fun loadStandings() {
+    fun loadStandings(leagues: List<String> = STANDINGS_LEAGUES) {
         val now = System.currentTimeMillis()
-        if (standingsRequest?.isActive == true || (now - standingsLoaded < 10 * 60_000L && standings.isNotEmpty())) return
-        standingsLoaded = now
+        val needed = leagues.filter { now - (standingsLoaded[it] ?: 0L) >= 10 * 60_000L }
+        if (standingsRequest?.isActive == true || needed.isEmpty()) return
         standingsFailed = false
         standingsRequest = scope.launch {
             val loaded = requestPage {
-                listOf("NFL", "NBA", "NCAAF", "MLB").mapNotNull { league ->
+                needed.mapNotNull { league ->
                     ensureActive()
                     runCatching {
                         fetcher("/api/tv/standings?league=$league")?.let(CourtsideScores::parseStandings)
@@ -271,10 +290,13 @@ class ScoresState internal constructor(
             }
             standingsRequest = null
             if (loaded.isNullOrEmpty()) {
-                standingsLoaded = 0L
+                needed.forEach { standingsLoaded.remove(it) }
                 standingsFailed = true
             } else {
-                standings = loaded
+                loaded.forEach { standingsLoaded[it.first] = now }
+                // Your teams can load one league before the Standings tab loads the rest: keep the tab's order.
+                standings = (standings.filterNot { old -> loaded.any { it.first == old.first } } + loaded)
+                    .sortedBy { STANDINGS_LEAGUES.indexOf(it.first).let { i -> if (i < 0) Int.MAX_VALUE else i } }
             }
         }
     }
