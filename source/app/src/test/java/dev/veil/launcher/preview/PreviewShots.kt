@@ -44,6 +44,8 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -1463,9 +1465,37 @@ class PreviewShots {
         assertEquals(Size(drawnPx * 2, drawnPx * 2), runBlocking { request.sizeResolver.size() })
         assertEquals(drawnPx.toString(), request.parameters.memoryCacheKey("score_logo_size"))
     }
-    @Test fun scoresGame() = shoot("scores-game", scoresState()) { s ->
-        s.scores.show()
-        s.scores.openGame(dev.veil.launcher.data.CourtsideScores.parseScores(scoresJson).first())
+    @Test fun scoresGame() {
+        shoot("scores-game", scoresState()) { s ->
+            s.scores.show()
+            s.scores.openGame(dev.veil.launcher.data.CourtsideScores.parseScores(scoresJson).first())
+        }
+        // gameJson's headline is blank: nothing is drawn for it.
+        compose.onNodeWithTag("game-headline", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun scoresGameHeadline() {
+        val headline = "Caleb Williams leads a fourth-quarter comeback as the Bears beat the Packers on a field goal with " +
+            "four seconds left, sealing the series and the division lead for the first time since the 2018 season"
+        val detail = """{"teamIds":["3","9"],"headline":"$headline",
+          "compare":[{"label":"Total Yards","values":["318","296"],"bars":[100,93],"winner":"away"}],
+          "performers":[{"teamId":"3","label":"Passing","athlete":"C. Williams","line":"245 YDS, 2 TD"},
+                        {"teamId":"9","label":"Passing","athlete":"J. Love","line":"225 YDS, 2 TD"}]}"""
+        shoot("scores-game-headline", scoresState(detail)) { state ->
+            state.scores.show()
+            state.scores.openGame(dev.veil.launcher.data.CourtsideScores.parseScores(scoresJson).first { it.final })
+        }
+        val line = compose.onNodeWithTag("game-headline", useUnmergedTree = true).assertIsDisplayed()
+        val header = compose.onAllNodesWithText("Packers", useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot
+        val node = line.fetchSemanticsNode()
+        val glance = compose.onNodeWithText("At a glance", useUnmergedTree = true).assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(header.bottom <= node.boundsInRoot.top && node.boundsInRoot.bottom <= glance.top)
+        // Two lines at most: the long fixture ends with an ellipsis instead of growing.
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertEquals(2, layouts.single().lineCount)
+        assertTrue(layouts.single().hasVisualOverflow)
     }
 
     @OptIn(ExperimentalTestApi::class)
