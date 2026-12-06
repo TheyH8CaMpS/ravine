@@ -2,5 +2,5 @@
     <string name="app_name">Ravine</string>
     <string name="a11y_label">Ravine home button</string>
     <string name="media_label">Ravine now playing</string>
-    <string name="a11y_desc">Makes the remote\'s Home button open Ravine instead of the stock home screen. It only listens for the Home button and never reads screen content.</string>
+    <string name="a11y_desc">Opens Ravine with Home and handles the optional Netflix button shortcut. While Scores is open over another app, the direction buttons, OK and Back control Scores. Media and volume buttons stay with the player.</string>
 </resources>

@@ -84,6 +84,7 @@ import dev.veil.launcher.data.LIVE_SCORE_MAX_AGE_MS
 import dev.veil.launcher.data.MyTeams
 import dev.veil.launcher.data.TeamScheduleSummary
 import dev.veil.launcher.data.YouTubeShows
+import dev.veil.launcher.state.GameDayState
 import dev.veil.launcher.state.ScoresState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -105,13 +106,17 @@ internal object ScoreLogoStyle {
     fun decodeSize(drawnPx: Int) = drawnPx * 2
 }
 
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun ScoresPanel(state: LauncherState) {
-    val s = state.scores
+    BackHandler { Sfx.back(); state.scores.back() }
+    ScoresPanelContent(state.scores, state.gameDay, state::showToast)
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun ScoresPanelContent(s: ScoresState, gameDay: GameDayState, onMessage: (String) -> Unit) {
     val now = scoreClock(s.lastGoodAt)
     val stale = s.staleSince(now) != null
-    BackHandler { Sfx.back(); s.back() }
     // Keep it current while open: scores every 30 s, the open game's page with them.
     LaunchedEffect(Unit) {
         while (true) {
@@ -136,7 +141,7 @@ fun ScoresPanel(state: LauncherState) {
             Box(Modifier.width(1.dp).fillMaxHeight().background(Veil.Text.copy(alpha = 0.1f)))
             Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 34.dp, top = 28.dp, bottom = 18.dp)) {
                 val g = s.game
-                if (g == null) ScoreList(state, s, now, stale) else GamePage(state, s, g, stale)
+                if (g == null) ScoreList(gameDay, s, now, stale) else GamePage(gameDay, s, g, stale, onMessage)
             }
         }
     }
@@ -160,12 +165,12 @@ private const val SCORE_LOAD_FAILED = "Couldn't load. Press OK to retry"
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: LauncherState, s: ScoresState, now: Long, stale: Boolean) {
+private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: GameDayState, s: ScoresState, now: Long, stale: Boolean) {
     val context = LocalContext.current
     val firstRow = remember { FocusRequester() }
     val games = s.gamesFor(s.tab)
     val zone = ZoneId.systemDefault()
-    val offDay = if (s.tab == ScoresState.YOURS) state.gameDay.offDaySummaries(now, zone, s.games) else emptyList()
+    val offDay = if (s.tab == ScoresState.YOURS) gameDay.offDaySummaries(now, zone, s.games) else emptyList()
     val summariesOnly = games.isEmpty() && offDay.isNotEmpty()
     Eyebrow("Courtside")
     Text("Scores", style = Type.Title, fontSize = 18.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 3.dp))
@@ -200,7 +205,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: Laun
         else when (it.key) { Key.DirectionLeft -> { step(-1); true }; Key.DirectionRight -> { step(1); true }; else -> false }
     }
     if (s.tab == ScoresState.STANDINGS) {
-        StandingsView(s, state.gameDay.teams, firstRow, rowKeys)
+        StandingsView(s, gameDay.teams, firstRow, rowKeys)
     } else if (s.tab == ScoresState.NOTABLE) {
         NotableView(s, firstRow, rowKeys)
     } else {
@@ -565,7 +570,7 @@ private fun StandingRow(
 // ---- A game's page ----------------------------------------------------------------------------------------
 
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.GamePage(state: LauncherState, s: ScoresState, g: Score, stale: Boolean) {
+private fun androidx.compose.foundation.layout.ColumnScope.GamePage(gameDay: GameDayState, s: ScoresState, g: Score, stale: Boolean, onMessage: (String) -> Unit) {
     val context = LocalContext.current
     val watch = remember { FocusRequester() }
     val stats = remember { FocusRequester() }
@@ -606,11 +611,11 @@ private fun androidx.compose.foundation.layout.ColumnScope.GamePage(state: Launc
     g.pick?.let { Text(it, fontSize = 7.sp, color = Veil.Accent.copy(alpha = 0.9f), modifier = Modifier.padding(top = 2.dp)) }
     if (g.canWatch) {
         GameAction(
-            onClick = { Sfx.select(); s.close(); state.gameDay.openWatchApp() },
+            onClick = { Sfx.select(); s.close(); gameDay.openWatchApp() },
             modifier = Modifier.padding(top = 9.dp).focusRequester(watch)
                 .onPreviewKeyEvent { scrollAtEnd(it, atTop = true, atBottom = true) },
         ) {
-            Text("▶  Watch in ${state.gameDay.watchWithLabel}", fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            Text("▶  Watch in ${gameDay.watchWithLabel}", fontSize = 8.sp, fontWeight = FontWeight.Bold)
             g.channel?.let {
                 Spacer(Modifier.width(5.dp))
                 Text(it, fontSize = 7.sp, modifier = Modifier.widthIn(max = 140.dp).graphicsAlpha(0.65f),
@@ -661,7 +666,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.GamePage(state: Launc
                             .onPreviewKeyEvent { scrollAtEnd(it, atTop = false, atBottom = true) },
                     ) {
                         Sfx.select()
-                        if (!YouTubeShows.openVideo(context, highlight.videoId)) state.showToast("No app could open this highlight.")
+                        if (!YouTubeShows.openVideo(context, highlight.videoId)) onMessage("No app could open this highlight.")
                     }
                 }
             }

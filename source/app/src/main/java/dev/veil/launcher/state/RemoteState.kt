@@ -17,6 +17,12 @@ class RemoteState(private val context: Context, private val scope: CoroutineScop
 
     var target by mutableStateOf(prefs.getString(NetflixButton.TARGET, "") ?: "")
         private set
+    private var doubleScoresOverride by mutableStateOf(NetflixButton.doubleScoresOverride(prefs))
+    fun doubleScores(configured: Boolean) = doubleScoresOverride ?: configured
+    fun toggleDoubleScores(configured: Boolean) {
+        prefs.edit().putBoolean(NetflixButton.DOUBLE_SCORES, !doubleScores(configured)).apply()
+    }
+
     var learning by mutableStateOf(false)
         private set
     /** Shown once if no press arrived (the button never reached Ravine). */
@@ -26,6 +32,7 @@ class RemoteState(private val context: Context, private val scope: CoroutineScop
 
     // The service writes the learned key from its own thread; keep a strong reference to the listener.
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, _ ->
+        doubleScoresOverride = NetflixButton.doubleScoresOverride(p)
         learning = p.getBoolean(NetflixButton.LEARNING, false)
         target = p.getString(NetflixButton.TARGET, "") ?: ""
         if (!learning) timeout?.cancel()

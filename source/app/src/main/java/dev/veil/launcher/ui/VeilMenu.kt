@@ -363,6 +363,9 @@ private fun SectionSettings(
             IndexRow("Netflix button", state.remote.label, onClick = state.remote::cycle)
             if (state.remote.learning) Note("Press the Netflix button on the remote once so Ravine can learn it.")
             else if (state.remote.missed) Note("Ravine didn't see the Netflix button. The Ravine Home-button service must be on (Accessibility).")
+            IndexRow("Double press: Scores", onOff(state.remote.doubleScores(state.scores.available))) {
+                state.remote.toggleDoubleScores(state.scores.available)
+            }
             IndexRow("Interface sounds", onOff(state.sounds), onClick = state::toggleSounds)
             IndexRow("Seasonal touches", onOff(state.seasonal), onClick = state::toggleSeasonal)
             IndexRow("Ad-blocking pill", if (state.showPrivacy) "Shown" else "Hidden", onClick = state::toggleShowPrivacy)

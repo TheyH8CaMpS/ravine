@@ -71,7 +71,7 @@ A TV can't ask for these with a pop-up, so they're granted over ADB (the install
 
 | Permission | What it's used for | What it does **not** do |
 |---|---|---|
-| Home screen + Home-button helper (accessibility service) | Makes the remote's Home button open Veil | Sees only the Home key and which app is in front. It can't read the screen or other keys |
+| Home screen + Home-button helper (accessibility service) | Opens Ravine with Home, handles the learned Netflix shortcut, and routes direction buttons, OK and Back to Scores while it is over another app | Observes foreground app changes without reading screen content. Media and volume buttons pass through |
 | Notification access | Reads "now playing" (song, artist, cover) from media apps | Ignores the contents of your notifications |
 | Audio (RECORD_AUDIO) | The visualizer reads the TV's **output** loudness live | No microphone. Nothing is recorded, stored or sent |
 | Secure settings (WRITE_SECURE_SETTINGS) | Turns the Private DNS blocking on and off; keeps the Home helper enabled | Nothing else |
