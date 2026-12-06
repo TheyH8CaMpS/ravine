@@ -228,7 +228,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
                 item(key = "h-$name") { Section(name) }
                 itemsIndexed(gs, key = { _, g -> g.id }) { index, g ->
                     val m = if (i == 0 && index == 0) Modifier.focusRequester(firstRow) else Modifier
-                    GameRow(g, context, m.then(rowKeys).onFocusChanged { if (it.isFocused) focusedCardHasPage = null }, stale, showLeague = s.tab == ScoresState.MORE) { Sfx.open(); s.openGame(g) }
+                    val keys = m.then(rowKeys).onFocusChanged { if (it.isFocused) focusedCardHasPage = null }
+                    if (s.tab == ScoresState.YOURS) {
+                        GameDayCard(g, s, stale, keys) { Sfx.open(); s.openGame(g) }
+                    } else GameRow(g, context, keys, stale, showLeague = s.tab == ScoresState.MORE) { Sfx.open(); s.openGame(g) }
                 }
             }
             itemsIndexed(cards, key = { _, it -> it.team.key }) { index, summary ->
@@ -303,8 +306,12 @@ private fun CardLogo(url: String?, abbr: String, color: Color, size: Dp) {
         }
     }
     if (url.isNullOrBlank()) fallback() else {
-        val request = remember(url, context) {
-            ImageRequest.Builder(context).data(url).build()
+        val sizePx = with(LocalDensity.current) { size.roundToPx() }
+        val request = remember(url, context, sizePx) {
+            ImageRequest.Builder(context).data(url)
+                .size(ScoreLogoStyle.decodeSize(sizePx))
+                .precision(ScoreLogoStyle.precision)
+                .setParameter("score_logo_size", sizePx).build()
         }
         coil.compose.SubcomposeAsyncImage(request, null, Modifier.size(size), error = { fallback() })
     }
@@ -355,6 +362,9 @@ private fun TeamCard(summary: TeamScheduleSummary, s: ScoresState, zone: ZoneId,
                     "W" -> Color(0xff9bc7a4); "L" -> Color(0xffd49a95); else -> Dim
                 }) }
             }
+            Standout(s, team.league.label, setOf(next.teamAbbr.ifBlank {
+                when (team.key) { "dodgers" -> "LAD"; "lakers" -> "LAL"; else -> "LV" }
+            }))
             if (summary.upcoming.size > 1) Text(summary.upcoming.drop(1).joinToString(" · ") {
                 val date = Instant.ofEpochMilli(it.startMs).atZone(zone)
                 val daysAway = date.toLocalDate().toEpochDay() - Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
@@ -370,6 +380,48 @@ private fun Tab(label: String, selected: Boolean, modifier: Modifier) {
     Column(modifier.padding(horizontal = 4.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, maxLines = 1, softWrap = false, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, color = if (selected) Veil.Text else Dim)
         Box(Modifier.padding(top = 2.dp).width(14.dp).height(1.dp).background(if (selected) Veil.Accent else Color.Transparent))
+    }
+}
+
+/** Notable responses cover one day. Prefer a later game when its start is already in the scoreboard. */
+@Composable
+private fun Standout(s: ScoresState, league: String, abbreviations: Set<String>) {
+    val line = s.notable.filter { it.league == league && it.team.uppercase() in abbreviations.map(String::uppercase) }
+        .maxByOrNull { n -> s.games.firstOrNull { it.feed == n.feed && it.eventId == n.eventId }?.startMs ?: 0L }
+    if (line != null) Text("${line.name} · ${line.statLine}", fontSize = 8.sp, color = Dim)
+}
+
+@Composable
+private fun GameDayCard(g: Score, s: ScoresState, stale: Boolean, modifier: Modifier, click: () -> Unit) {
+    val context = LocalContext.current
+    val live = g.showsLive(stale)
+    Surface(onClick = click, modifier = modifier.testTag("game-day-card-${g.id}").fillMaxWidth().padding(vertical = 2.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(7.dp)),
+        colors = ClickableSurfaceDefaults.colors(containerColor = Veil.Text.copy(alpha = 0.04f), contentColor = Veil.Text,
+            focusedContainerColor = Veil.Text.copy(alpha = 0.12f), focusedContentColor = Veil.Text),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (g.live && stale) "Last reported · ${g.status}" else statusText(context, g),
+                    Modifier.weight(1f), fontSize = 8.sp, color = if (live) Live else Veil.Text)
+                if (!(g.live && stale)) {
+                    when {
+                        live && g.clutch -> Text("Close", fontSize = 7.sp, color = Dim)
+                        g.notable != null -> Text(g.notable.second, fontSize = 7.sp, color = Dim)
+                        g.pick != null -> Text(if (live && closeGame(g.pick)) "Close" else "Worth watching", fontSize = 7.sp, color = Dim)
+                    }
+                }
+            }
+            g.teams.forEach { t ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CardLogo(t.logo, t.abbr, Color(t.color), 22.dp)
+                    Text(t.name, Modifier.weight(1f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (g.state != "pre") Text(t.score, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            val ours = MyTeams.all.filter { it.league.label == g.league && g.team(it.espnId) != null }
+            Standout(s, g.league, ours.mapNotNull { g.team(it.espnId)?.abbr }.toSet())
+        }
     }
 }
 
