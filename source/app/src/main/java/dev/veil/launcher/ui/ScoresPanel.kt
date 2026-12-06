@@ -197,7 +197,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
     val selectedTab = remember { BringIntoViewRequester() }
     Row(
         Modifier.fillMaxWidth().padding(top = 11.dp, bottom = 2.dp).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        // Tight enough that every tab, Yesterday included (ravine#100), fits on one line at 1920×1080.
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         tabs.forEach { t ->
             val selected = t == s.tab
@@ -214,6 +215,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
         StandingsView(s, gameDay.teams, firstRow, rowKeys)
     } else if (s.tab == ScoresState.NOTABLE) {
         NotableView(s, firstRow, rowKeys)
+    } else if (s.tab == ScoresState.YESTERDAY) {
+        YesterdayView(s, context, firstRow, rowKeys)
     } else {
         val sections = listOf(
             (if (stale) "Last reported" else "Live now") to games.filter { it.live },
@@ -271,7 +274,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
         ScoresState.NOTABLE -> s.notable.size
         else -> games.size
     }
-    LaunchedEffect(s.tab, shape, summariesOnly, cards.firstOrNull()?.team?.key, s.standingsFailed) { delay(60); runCatching { firstRow.requestFocus() } }
+    LaunchedEffect(s.tab, shape, summariesOnly, cards.firstOrNull()?.team?.key, s.standingsFailed, s.yesterdayFailed, s.yesterdayLoaded) { delay(60); runCatching { firstRow.requestFocus() } }
 }
 
 internal fun standingLabel(place: Int, conference: String): String {
@@ -367,7 +370,7 @@ private fun TeamCard(summary: TeamScheduleSummary, s: ScoresState, zone: ZoneId,
 
 @Composable
 private fun Tab(label: String, selected: Boolean, modifier: Modifier) {
-    Column(modifier.padding(horizontal = 4.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.padding(horizontal = 3.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, maxLines = 1, softWrap = false, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, color = if (selected) Veil.Text else Dim)
         Box(Modifier.padding(top = 2.dp).width(14.dp).height(1.dp).background(if (selected) Veil.Accent else Color.Transparent))
     }
@@ -540,6 +543,32 @@ private fun androidx.compose.foundation.layout.ColumnScope.StandingsView(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// ---- Yesterday's finals (ravine#100) ----------------------------------------------------------------------
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.YesterdayView(
+    s: ScoresState, context: android.content.Context, firstRow: FocusRequester, rowKeys: Modifier,
+) {
+    val leagues = s.yesterdayLeagues()
+    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        leagues.forEachIndexed { li, (league, gs) ->
+            item(key = "h-$league") { Section(CourtsideScores.leagueLabel(league)) }
+            itemsIndexed(gs, key = { _, g -> g.id }) { gi, g ->
+                val m = if (li == 0 && gi == 0) Modifier.focusRequester(firstRow) else Modifier
+                GameRow(g, context, m.then(rowKeys), stale = false, showLeague = false) { Sfx.open(); s.openGame(g) }
+            }
+        }
+        if (leagues.isEmpty()) item {
+            val anchor = Modifier.focusRequester(firstRow).then(rowKeys)
+            when {
+                s.yesterdayFailed -> NoteRow(SCORE_LOAD_FAILED, anchor) { s.loadYesterday() }
+                s.yesterdayLoaded -> NoteRow("No finals yesterday.", anchor)
+                else -> NoteRow("Loading…", anchor)
             }
         }
     }

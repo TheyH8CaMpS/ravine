@@ -1187,6 +1187,20 @@ class PreviewShots {
         labels.asReversed().drop(1).forEach { step(it, Key.DirectionLeft) }
     }
 
+    // ravine#100: Yesterday's finals by league; OK on a row opens that game's page.
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun scoresYesterday() {
+        val state = scoresState()
+        shoot("scores-yesterday", state) { it.scores.show(); it.scores.selectTab(ScoresState.YESTERDAY) }
+        assertEquals(listOf("NFL", "NBA"), state.scores.yesterdayLeagues().map { it.first })
+        compose.onNodeWithText("Bears", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Heat", useUnmergedTree = true).assertIsDisplayed()
+        val row = compose.onAllNodes(hasClickAction() and hasAnyDescendant(hasText("Bears")), useUnmergedTree = true)[0]
+        row.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals("NFL-5", state.scores.game?.id)
+    }
+
     @Test fun scoresShortcutClosesOnForegroundChangeScreenOffAndSecondDouble() {
         val controller = org.robolectric.Robolectric.buildService(HomeButtonService::class.java).create()
         val service = controller.get()

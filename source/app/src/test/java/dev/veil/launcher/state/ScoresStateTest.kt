@@ -268,7 +268,7 @@ class ScoresStateTest {
             listOf("/api/tv/notable?date=2026-11-25&zone=America/Los_Angeles", "/api/tv/notable?date=2026-11-24&zone=America/Los_Angeles"),
             asked.filter { it.startsWith("/api/tv/notable") },
         )
-        assertEquals(listOf(ScoresState.YOURS, "NBA", ScoresState.NOTABLE, ScoresState.STANDINGS), s.tabs)
+        assertEquals(listOf(ScoresState.YOURS, "NBA", ScoresState.YESTERDAY, ScoresState.NOTABLE, ScoresState.STANDINGS), s.tabs)
     }
 
     @Test fun notableUsesTodayWhenItHasLines() {
@@ -293,11 +293,11 @@ class ScoresStateTest {
         }
         val full = slate(CourtsideScores.LEAGUE_ORDER)
         val primary = listOf("NFL", "NBA", "NCAAF", "MLB", "WNBA", "UFC")
-        assertEquals(listOf(ScoresState.YOURS) + primary + listOf("More", ScoresState.NOTABLE, ScoresState.STANDINGS), full.tabs)
+        assertEquals(listOf(ScoresState.YOURS) + primary + listOf("More", ScoresState.YESTERDAY, ScoresState.NOTABLE, ScoresState.STANDINGS), full.tabs)
         assertEquals(listOf("NHL", "EPL", "MLS"), full.gamesFor("More").map { it.league })
         assertEquals(listOf("NFL", "NBA", "NHL"), full.gamesFor(ScoresState.YOURS).map { it.league })
         assertFalse("More" in slate(primary).tabs)
-        assertEquals(listOf(ScoresState.YOURS, "More", ScoresState.NOTABLE, ScoresState.STANDINGS), slate(listOf("EPL")).tabs)
+        assertEquals(listOf(ScoresState.YOURS, "More", ScoresState.YESTERDAY, ScoresState.NOTABLE, ScoresState.STANDINGS), slate(listOf("EPL")).tabs)
     }
 
     @Test fun noNotableTabWithoutLines() {
@@ -307,5 +307,87 @@ class ScoresStateTest {
         Thread.sleep(50)
         assertTrue(s.notable.isEmpty())
         assertFalse(ScoresState.NOTABLE in s.tabs)
+    }
+
+    // ravine#100: a Yesterday tab of last night's finals, loaded only when opened, at most every 10 minutes.
+    private fun final(id: String, league: String, favorite: Boolean, state: String = "post") =
+        """{"id":"$id","eventId":"$id","feed":"$league","league":"$league","date":"2026-11-25T03:00:00Z","state":"$state","status":"Final",
+           "favorite":$favorite,"teams":[{"id":"1","abbr":"AAA","name":"North City","score":"3"},{"id":"2","abbr":"BBB","name":"South City","score":"1"}]}"""
+
+    private fun yesterdayState(yesterday: String?, asked: MutableList<String>) = ScoresState(
+        CoroutineScope(Dispatchers.Unconfined),
+        fetcher = { path ->
+            asked += path
+            when {
+                path.startsWith("/api/tv/scores?date=2026-11-24") -> yesterday
+                path.startsWith("/api/tv/scores") -> board("NBA-1")
+                else -> "[]"
+            }
+        },
+        configured = { true },
+        cache = ScoresCache(File(tmp.newFolder(), "scores.json")),
+        today = { today },
+    )
+
+    private val yesterdayPath = "/api/tv/scores?date=2026-11-24&zone=America/Los_Angeles"
+
+    @Test fun yesterdayLoadsOnlyWhenOpenedAndOnceWithinTenMinutes() {
+        val board = """{"games":[${final("NBA-9", "NBA", false)},${final("NFL-8", "NFL", false)},${final("NFL-7", "NFL", true)},
+            ${final("NHL-6", "NHL", false)},${final("NBA-5", "NBA", false, state = "pre")}]}"""
+        val asked = mutableListOf<String>()
+        val s = yesterdayState(board, asked)
+        s.show()
+        waitUntil { !s.loading }
+        assertTrue(ScoresState.YESTERDAY in s.tabs)
+        assertFalse(yesterdayPath in asked)
+
+        s.selectTab(ScoresState.YESTERDAY)
+        waitUntil { s.yesterday.isNotEmpty() }
+        // League tab order (NFL, NBA, then the More leagues), the owner's teams first within a league, finals only.
+        assertEquals(listOf("NFL-7", "NFL-8", "NBA-9", "NHL-6"), s.gamesFor(ScoresState.YESTERDAY).map { it.id })
+        assertEquals(listOf("NFL", "NBA", "NHL"), s.yesterdayLeagues().map { it.first })
+
+        s.selectTab(ScoresState.YOURS)
+        s.selectTab(ScoresState.YESTERDAY, now = System.currentTimeMillis() + 9 * 60_000L)
+        assertEquals(1, asked.count { it == yesterdayPath })
+        s.selectTab(ScoresState.YESTERDAY, now = System.currentTimeMillis() + 11 * 60_000L)
+        waitUntil { asked.count { it == yesterdayPath } == 2 }
+        assertEquals(2, asked.count { it == yesterdayPath })
+    }
+
+    @Test fun yesterdayTabStaysWithNoFinalsAndOpensAGame() {
+        val asked = mutableListOf<String>()
+        val s = yesterdayState("""{"games":[]}""", asked)
+        s.show()
+        waitUntil { !s.loading }
+        assertEquals(listOf(ScoresState.YOURS, "NBA", ScoresState.YESTERDAY, ScoresState.STANDINGS), s.tabs)
+        s.selectTab(ScoresState.YESTERDAY)
+        waitUntil { s.yesterdayLoaded }
+        assertTrue(s.yesterday.isEmpty())
+        assertFalse(s.yesterdayFailed)
+        assertEquals(ScoresState.YESTERDAY, s.tab)
+        assertTrue(ScoresState.YESTERDAY in s.tabs)
+
+        val withFinal = yesterdayState("""{"games":[${final("NBA-9", "NBA", true)}]}""", mutableListOf())
+        withFinal.show()
+        withFinal.selectTab(ScoresState.YESTERDAY)
+        waitUntil { withFinal.yesterday.isNotEmpty() }
+        withFinal.openGame(withFinal.gamesFor(ScoresState.YESTERDAY).single())
+        assertEquals("NBA-9", withFinal.game?.id)
+    }
+
+    @Test fun yesterdayFailureStaysOnItsTabAndCanBeRetried() {
+        val asked = mutableListOf<String>()
+        val s = yesterdayState(null, asked)
+        s.show()
+        waitUntil { !s.loading }
+        s.selectTab(ScoresState.YESTERDAY)
+        waitUntil { s.yesterdayFailed }
+        assertTrue(s.yesterdayFailed)
+        assertFalse(s.failed)
+        assertEquals(listOf("NBA-1"), s.games.map { it.id })
+        s.loadYesterday()
+        waitUntil { asked.count { it == yesterdayPath } == 2 }
+        assertEquals(2, asked.count { it == yesterdayPath })
     }
 }
