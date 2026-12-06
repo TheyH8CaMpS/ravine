@@ -41,6 +41,8 @@ object CourtsideScores {
     data class Detail(
         val teamIds: List<String>, val compare: List<Compare>, val performers: List<Performer>, val moments: List<Moment>,
         val highlights: List<Highlight> = emptyList(),
+        /** Courtside's one-line recap of the game; null when it has none. */
+        val headline: String? = null,
     )
     private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
 
@@ -151,6 +153,7 @@ object CourtsideScores {
                 val title = (it.opt("title") as? String)?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
                 Highlight(title, videoId)
             }.distinctBy { it.videoId }.take(3),
+            headline = o.str("headline")?.trim(),
         )
     }
 

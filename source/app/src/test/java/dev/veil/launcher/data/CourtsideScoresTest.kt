@@ -199,6 +199,17 @@ class CourtsideScoresTest {
         }
     }
 
+    @Test fun parsesGameHeadline() {
+        assertEquals(
+            "Bears rally past Packers with late drive",
+            CourtsideScores.parseDetail("""{"headline":"  Bears rally past Packers with late drive "}""").headline,
+        )
+        assertNull(CourtsideScores.parseDetail("{}").headline)
+        assertNull(CourtsideScores.parseDetail("""{"headline":""}""").headline)
+        assertNull(CourtsideScores.parseDetail("""{"headline":"   "}""").headline)
+        assertNull(CourtsideScores.parseDetail("""{"headline":null}""").headline)
+    }
+
     @Test fun parsesUpToThreeValidHighlightVideos() {
         val detail = CourtsideScores.parseDetail(
             """{"highlights":[

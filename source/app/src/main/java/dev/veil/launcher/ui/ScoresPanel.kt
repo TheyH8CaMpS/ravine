@@ -689,6 +689,11 @@ private fun androidx.compose.foundation.layout.ColumnScope.GamePage(gameDay: Gam
     }
     // Why Courtside picked it (Worth watching), in its own words.
     g.pick?.let { Text(it, fontSize = 7.sp, color = Veil.Accent.copy(alpha = 0.9f), modifier = Modifier.padding(top = 2.dp)) }
+    // Courtside's one-line recap, under the score header (ravine#99).
+    detail?.headline?.let {
+        Text(it, style = Type.Body, fontSize = 9.sp, color = Veil.Text.copy(alpha = 0.85f), maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).testTag("game-headline"))
+    }
     if (g.canWatch) {
         GameAction(
             onClick = { Sfx.select(); s.close(); gameDay.openWatchApp() },
