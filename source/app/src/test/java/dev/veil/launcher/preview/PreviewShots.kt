@@ -15,6 +15,17 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import android.view.View
+import android.view.WindowManager.LayoutParams
+import android.media.AudioManager
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.tv.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -52,6 +63,8 @@ import coil.size.Precision
 import coil.size.Size
 import dev.veil.launcher.fullScoresSlate
 import dev.veil.launcher.LauncherState
+import dev.veil.launcher.HomeButtonService
+import dev.veil.launcher.ui.ScoresOverlay
 import dev.veil.launcher.Screen
 import dev.veil.launcher.data.AppEntry
 import dev.veil.launcher.data.trimPackIcon
@@ -62,6 +75,7 @@ import dev.veil.launcher.data.CourtsideScores
 import dev.veil.launcher.data.Game
 import dev.veil.launcher.data.GameDay
 import dev.veil.launcher.data.GameSource
+import dev.veil.launcher.data.NetflixButton
 import dev.veil.launcher.data.MyTeams
 import dev.veil.launcher.data.Team
 import dev.veil.launcher.data.Updates
@@ -236,7 +250,7 @@ class PreviewShots {
         capture(name)
     }
 
-    private fun capture(name: String) {
+    private fun capture(name: String, overlay: View? = null) {
         outDir.mkdirs()
         // Draw the window's view hierarchy straight into a bitmap (software, Robolectric native graphics).
         val view = compose.activity.window.decorView
@@ -248,7 +262,12 @@ class PreviewShots {
             ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
             compose.mainClock.advanceTimeBy(100)
         }
-        compose.runOnUiThread { bmp.eraseColor(0); view.draw(Canvas(bmp)) }
+        compose.runOnUiThread {
+            bmp.eraseColor(0)
+            val canvas = Canvas(bmp)
+            view.draw(canvas)
+            overlay?.draw(canvas)
+        }
         File(outDir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -843,7 +862,7 @@ class PreviewShots {
             "Wallpaper" to listOf("Next photo", "Photo votes", "Change photo every", "Picture depth", "Film grain", "While music plays"),
             "Home" to listOf("Continue watching cards"),
             "Ambient" to listOf("Starts after", "With music"),
-            "Look" to listOf("Theme", "Dock marks", "Colours from the photo", "Netflix button", "Interface sounds", "Seasonal touches", "Ad-blocking pill"),
+            "Look" to listOf("Theme", "Dock marks", "Colours from the photo", "Netflix button", "Double press: Scores", "Interface sounds", "Seasonal touches", "Ad-blocking pill"),
             "Game day" to listOf("Dodgers", "Lakers", "Raiders", "Team wallpapers", "Team visualizer", "Watch games in", "Alert delay"),
             "Weather" to listOf("Weather"),
             "Visualizer" to listOf("Visualizer settings"),
@@ -865,6 +884,14 @@ class PreviewShots {
             org.junit.Assert.assertTrue("Menu should stay open after entering $section", state.veilMenuOpen)
             button(labels.first()).assertIsFocused()
             for (label in labels) button(label).assertIsDisplayed()
+            if (section == "Look") {
+                assertTrue(state.remote.doubleScores(configured = true))
+                val toggle = hasText("Double press: Scores") and hasClickAction()
+                compose.onNode(toggle and hasText("Off")).performSemanticsAction(SemanticsActions.OnClick)
+                compose.mainClock.advanceTimeBy(150)
+                compose.onNode(toggle and hasText("On")).assertIsDisplayed()
+                assertTrue(NetflixButton.doubleScoresOverride(NetflixButton.prefs(context)) == true)
+            }
             if (section == "Home") {
                 val cards = hasText("Continue watching cards") and hasClickAction()
                 for ((from, to) in listOf("Full" to "Compact", "Compact" to "Full")) {
@@ -1156,6 +1183,111 @@ class PreviewShots {
         }
         labels.drop(1).forEach { step(it, Key.DirectionRight) }
         labels.asReversed().drop(1).forEach { step(it, Key.DirectionLeft) }
+    }
+
+    @Test fun scoresShortcutClosesOnForegroundChangeScreenOffAndSecondDouble() {
+        val controller = org.robolectric.Robolectric.buildService(HomeButtonService::class.java).create()
+        val service = controller.get()
+        val key = KeyEvent.KEYCODE_PROG_RED
+        fun tap(code: Int): List<Boolean> = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { action ->
+            service.onKeyEvent(KeyEvent(action, code))
+        }
+        fun doublePress() {
+            repeat(2) { assertEquals(listOf(true, true), tap(key)) }
+            ShadowLooper.idleMainLooper()
+        }
+        fun windowChanged(pkg: String, cls: String) {
+            service.onAccessibilityEvent(AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
+                packageName = pkg
+                className = cls
+            })
+        }
+        val prefs = NetflixButton.prefs(context)
+        prefs.edit().putInt(NetflixButton.KEY, key).putBoolean(NetflixButton.DOUBLE_SCORES, true).apply()
+        assertEquals(listOf(false, false), tap(key))
+        prefs.edit().putString(NetflixButton.TARGET, "fixture.player").apply()
+        windowChanged("fixture.player", "PlayerActivity")
+        doublePress()
+        val first = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        windowChanged(service.packageName, "android.app.Dialog")
+        assertTrue(first.isShowing)
+        assertEquals(listOf(false, false), tap(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertEquals(listOf(false, false), tap(KeyEvent.KEYCODE_VOLUME_UP))
+        windowChanged("fixture.second", "PlayerActivity")
+        assertFalse(first.isShowing)
+        doublePress()
+        val second = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        assertTrue(second.isShowing)
+        context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        ShadowLooper.idleMainLooper()
+        assertFalse(second.isShowing)
+        doublePress()
+        val third = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        doublePress()
+        assertFalse(third.isShowing)
+        controller.destroy()
+    }
+
+    @Test fun scoresOverPlayer() {
+        compose.mainClock.autoAdvance = false
+        val picture = photo("la.jpg").asImageBitmap()
+        compose.setContent {
+            VeilTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Text("Now playing   ·   Los Angeles", Modifier.align(Alignment.BottomStart).padding(28.dp),
+                        color = androidx.compose.ui.graphics.Color.White)
+                }
+            }
+        }
+        val app = org.robolectric.Shadows.shadowOf(context as Application)
+        val service = org.robolectric.Robolectric.buildService(HomeButtonService::class.java).create().get()
+        val audio = listOf(service, context).map {
+            org.robolectric.Shadows.shadowOf(it.getSystemService(AudioManager::class.java))
+        }
+        val panel = ScoresOverlay(service) {}
+        panel.scores.fetcher = { path ->
+            when {
+                path.startsWith("/api/tv/scores") -> scoresJson
+                path.startsWith("/api/tv/game") -> gameJson
+                else -> null
+            }
+        }
+        fun settle() {
+            repeat(10) {
+                compose.mainClock.advanceTimeBy(100)
+                ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
+        fun press(code: Int) {
+            compose.runOnUiThread {
+                panel.key(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                panel.key(KeyEvent(KeyEvent.ACTION_UP, code))
+            }
+            settle()
+        }
+        assertNull(app.peekNextStartedActivity())
+        audio.forEach { assertNull(it.lastAudioFocusRequest) }
+        compose.runOnUiThread { panel.show() }
+        settle()
+        val window = requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window)
+        assertEquals(LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, window.attributes.type)
+        assertTrue(window.attributes.flags and LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertTrue(panel.scores.games.isNotEmpty())
+        capture("scores-player-overlay", window.decorView)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertNotEquals(ScoresState.YOURS, panel.scores.tab)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(ScoresState.YOURS, panel.scores.tab)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue(panel.scores.game != null)
+        press(KeyEvent.KEYCODE_BACK)
+        assertNull(panel.scores.game)
+        assertTrue(panel.showing)
+        press(KeyEvent.KEYCODE_BACK)
+        assertFalse(panel.showing)
+        assertNull(app.peekNextStartedActivity())
+        audio.forEach { assertNull(it.lastAudioFocusRequest) }
     }
 
     @Test fun scoresButton() = shoot("scores-button", scoresState())

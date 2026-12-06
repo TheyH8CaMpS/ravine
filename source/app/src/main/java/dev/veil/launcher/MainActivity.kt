@@ -24,8 +24,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
 class MainActivity : ComponentActivity() {
-    private companion object {
-        var displayMetricsLogged = false
+    companion object {
+        private var homeScoresAction: (() -> Unit)? = null
+
+        internal fun toggleScoresIfResumed(): Boolean {
+            val toggle = homeScoresAction ?: return false
+            toggle()
+            return true
+        }
+        private var displayMetricsLogged = false
     }
 
     private lateinit var state: LauncherState
@@ -123,8 +130,15 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    private val toggleScores: () -> Unit = {
+        state.resetIdle()
+        state.intro = LauncherState.Intro.NONE
+        if (state.scores.open) state.scores.close() else state.scores.show()
+    }
+
     override fun onResume() {
         super.onResume()
+        homeScoresAction = toggleScores
         HomeServiceGuard.ensureEnabled(this)
         state.resetIdle()
         state.onResumedForIntro()
@@ -148,6 +162,7 @@ class MainActivity : ComponentActivity() {
     private var checkFocusOnWindowFocus = true
 
     override fun onPause() {
+        if (homeScoresAction === toggleScores) homeScoresAction = null
         super.onPause()
         checkFocusOnWindowFocus = true
     }
