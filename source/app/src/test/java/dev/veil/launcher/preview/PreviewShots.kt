@@ -1335,7 +1335,7 @@ class PreviewShots {
         compose.onNodeWithTag("game-day-card-NBA-3", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("team-card-dodgers", useUnmergedTree = true).assertIsDisplayed()
         if (withNotable) {
-            compose.onNodeWithText("Luka Doncic · 34 PTS · 12 REB · 11 AST", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("Triple-double · Luka Doncic · 34 PTS · 12 REB · 11 AST", useUnmergedTree = true).assertIsDisplayed()
             assertEquals(1, compose.onAllNodes(hasText("Luka Doncic", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
         } else compose.onNodeWithText("Luka Doncic", substring = true, useUnmergedTree = true).assertDoesNotExist()
         val first = compose.onNodeWithTag("game-day-card-NFL-1", useUnmergedTree = true)
@@ -1367,6 +1367,30 @@ class PreviewShots {
         assertEquals(1, requests.count { it == "/api/tv/scores" })
         assertEquals(if (withNotable) 1 else 2, requests.count { it == "/api/tv/notable" })
         assertEquals(setOf("/api/tv/game", "/api/tv/notable", "/api/tv/scores", "/api/tv/standings"), requests.toSet())
+    }
+
+    /** ravine#105: a final card dims the loser; a pregame card names the opponent from our side, then the channel. */
+    @Test fun scoresGameDayFinalAndPregame() {
+        GameDay.source = object : GameSource {
+            override fun schedule(team: Team) = emptyList<Game>()
+            override fun refresh(game: Game): Game? = null
+        }
+        GameDay.tick(context)
+        val board = """{"games":[
+          {"id":"NBA-8","eventId":"8","feed":"NBA","league":"NBA","date":"2026-11-22T20:00Z","state":"post","status":"Final","favorite":true,
+           "teams":[${team("13", "LAL", "Lakers", "#fdb927", "104", "loss")},${team("25", "OKC", "Thunder", "#007ac1", "112", "win")}]},
+          {"id":"NFL-9","eventId":"9","feed":"NFL","league":"NFL","date":"2026-11-23T01:20Z","state":"pre","status":"5:20 PM PST","favorite":true,
+           "channel":{"name":"US: ESPN 2 HD","number":"206"},"teams":[${team("13", "LV", "Raiders", "#a5acaf", "")},${team("7", "DEN", "Broncos", "#fb4f14", "")}]}
+        ]}"""
+        val state = scoresState(board = board)
+        val original = state.scores.fetcher
+        state.scores.fetcher = { path ->
+            if (path.startsWith("/api/tv/notable")) "[]" else original(path)
+        }
+        shoot("scores-game-day-final-pregame", state) { it.scores.show() }
+        compose.onNodeWithTag("game-day-card-NBA-8", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("at Broncos", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("at Broncos · 206 · ESPN 2", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun scoresButton() = shoot("scores-button", scoresState())

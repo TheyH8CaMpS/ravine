@@ -388,12 +388,37 @@ private fun Tab(label: String, selected: Boolean, modifier: Modifier) {
     }
 }
 
-/** Notable responses cover one day. Prefer a later game when its start is already in the scoreboard. */
+/**
+ * The team's standout Notable line (ravine#105): only `achievement` lines, never a rough or mixed night. Notable
+ * responses cover one day; prefer a later game when its start is already in the scoreboard.
+ */
+internal fun standoutLine(
+    notable: List<CourtsideScores.Notable>, games: List<Score>, league: String, abbreviations: Set<String>,
+): CourtsideScores.Notable? {
+    val abbrs = abbreviations.map(String::uppercase)
+    return notable.filter { it.type == "achievement" && it.league == league && it.team.uppercase() in abbrs }
+        .maxByOrNull { n -> games.firstOrNull { it.feed == n.feed && it.eventId == n.eventId }?.startMs ?: 0L }
+}
+
+/** "Statement game · Luka Doncic · 45 PTS · 12 REB · 11 AST"; the label leads when Courtside sends one. */
+internal fun standoutText(n: CourtsideScores.Notable): String =
+    listOf(n.label, n.name, n.statLine).filter { it.isNotBlank() }.joinToString(" · ")
+
+/**
+ * A pregame card's status from the owner's team's side (ravine#105): "4:00 PM · at Thunder · ESPN 2". Courtside lists
+ * away first, home second. With none or both of [ours] in the game, only the time and channel.
+ */
+internal fun pregameStatus(time: String, g: Score, ours: Set<String>): String {
+    val mine = g.teams.indices.filter { g.teams[it].id in ours }
+    val side = mine.singleOrNull()?.let { i ->
+        g.teams.getOrNull(1 - i)?.let { other -> "${if (i == 1) "vs" else "at"} ${other.name}" }
+    }
+    return listOfNotNull(time, side, g.channel).joinToString(" · ")
+}
+
 @Composable
 private fun Standout(s: ScoresState, league: String, abbreviations: Set<String>) {
-    val line = s.notable.filter { it.league == league && it.team.uppercase() in abbreviations.map(String::uppercase) }
-        .maxByOrNull { n -> s.games.firstOrNull { it.feed == n.feed && it.eventId == n.eventId }?.startMs ?: 0L }
-    if (line != null) Text("${line.name} · ${line.statLine}", fontSize = 8.sp, color = Dim)
+    standoutLine(s.notable, s.games, league, abbreviations)?.let { Text(standoutText(it), fontSize = 8.sp, color = Dim) }
 }
 
 @Composable
@@ -407,7 +432,12 @@ private fun GameDayCard(g: Score, s: ScoresState, stale: Boolean, modifier: Modi
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (g.live && stale) "Last reported · ${g.status}" else statusText(context, g),
+                val mine = MyTeams.all.filter { it.league.label == g.league }.map { it.espnId }.toSet()
+                Text(when {
+                    g.live && stale -> "Last reported · ${g.status}"
+                    g.state == "pre" -> pregameStatus(statusText(context, g), g, mine)
+                    else -> statusText(context, g)
+                },
                     Modifier.weight(1f), fontSize = 8.sp, color = if (live) Live else Veil.Text)
                 if (!(g.live && stale)) {
                     when {
@@ -420,8 +450,11 @@ private fun GameDayCard(g: Score, s: ScoresState, stale: Boolean, modifier: Modi
             g.teams.forEach { t ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CardLogo(t.logo, t.abbr, Color(t.color), 22.dp)
-                    Text(t.name, Modifier.weight(1f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    if (g.state != "pre") Text(t.score, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    // A final dims the loser, as GameRow does (ravine#105).
+                    val lost = t.result == "loss"
+                    val weight = if (lost) FontWeight.Medium else FontWeight.Bold
+                    Text(t.name, Modifier.weight(1f), fontSize = 11.sp, fontWeight = weight, color = if (lost) Dim else Veil.Text)
+                    if (g.state != "pre") Text(t.score, fontSize = 17.sp, fontWeight = weight, color = if (lost) Dim else Veil.Text)
                 }
             }
             val ours = MyTeams.all.filter { it.league.label == g.league && g.team(it.espnId) != null }
