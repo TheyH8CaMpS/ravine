@@ -1349,9 +1349,10 @@ class PreviewShots {
     // ravine#98: two team cards with Courtside's Tonight note below them, above the out-of-season line.
     @Test fun scoresTonightNote() = scoresOffDayPreview(quietTeams = 1, notes = tonightNotes())
 
-    private val tonightText = "The Lakers host the Kings at 7:30 after dropping two straight on the road. " +
-        "LeBron is listed as probable with ankle soreness, and Sacramento comes in on the second night of a back-to-back. " +
-        "Over in the NFL, the Raiders have a short week before Thursday night in Denver, where they have lost four in a row."
+    // Sample text for the preview only (not a real report).
+    private val tonightText = "The Lakers host the Kings at 7:30 after two road games. " +
+        "Sacramento comes in on the second night of a back-to-back, so the bench minutes could decide it. " +
+        "In the NFL, the Raiders have a short week before Thursday night in Denver."
     private fun tonightNotes() = org.json.JSONObject()
         .put("rundown", org.json.JSONObject().put("text", "Last night the Lakers lost 112–104 in Phoenix."))
         .put("tonight", org.json.JSONObject().put("text", tonightText).put("until", System.currentTimeMillis() + 6 * 3_600_000L))
