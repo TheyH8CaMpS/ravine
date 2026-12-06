@@ -19,8 +19,10 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -74,6 +76,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -512,20 +515,45 @@ private fun MessagePill(title: String, body: String, onClick: () -> Unit, modifi
 private fun AppsRow(state: LauncherState, focusKey: (String) -> FocusRequester, width: Dp, modifier: Modifier) {
     val apps = state.pinnedApps
     val density = LocalDensity.current
-    val start = EDGE - 16.dp
-    val minGap = 2.dp
+    // Align the artwork with the heading. A square has room on both sides inside its focus target.
+    val first = apps.firstOrNull()
+    // Stock images can also have transparent padding baked into the bitmap. Use the resting image
+    // so the row stays put when a focus treatment changes the artwork.
+    val stock = first?.takeIf { it.packIcon == null }?.icon?.image(state.dockMarks, focused = false)
+    val layoutDirection = LocalLayoutDirection.current
+    val stockInset = remember(stock, layoutDirection) {
+        if (stock == null) 0.dp else {
+            val pixels = stock.toPixelMap()
+            val inset = (0 until stock.width).firstOrNull { offset ->
+                val x = if (layoutDirection == LayoutDirection.Ltr) offset else stock.width - 1 - offset
+                (0 until stock.height).any { y -> pixels[x, y].alpha > 0f }
+            } ?: 0
+            DOCK_ICON * (inset.toFloat() / stock.width)
+        }
+    }
+    val start = if (first == null) EDGE else with(density) {
+        val logo = dockLogoWidth(first, DOCK_LOGO_HEIGHT)
+        val slot = dockSlotWidth(logo, state.movingPkg == first.pkg)
+        val mark = logo ?: first.packIcon?.let { icon ->
+            // Pack artwork uses ContentScale.Inside, including icons smaller than the 33 dp mark.
+            minOf(DOCK_ICON, icon.width.toDp(), DOCK_ICON * (icon.width.toFloat() / icon.height))
+        } ?: DOCK_ICON
+        (EDGE - (slot - mark) / 2 - stockInset).coerceAtLeast(0.dp)
+    }
+    val gap = 2.dp
     // Count the same rounded pixels the row measures, including the arrows in move mode.
     fun freePixels(height: Dp) = with(density) {
         width.roundToPx() - start.roundToPx() - DOCK_ITEM_WIDTH.roundToPx() - apps.sumOf { app ->
             dockSlotWidth(dockLogoWidth(app, height), state.movingPkg == app.pkg).roundToPx()
         }
     }
-    val needed = with(density) { minGap.roundToPx() * apps.size }
+    val needed = with(density) { gap.roundToPx() * apps.size }
     val minHeight = DOCK_ICON * 0.45f
     val logoHeight = listOf(DOCK_LOGO_HEIGHT, DOCK_ICON * 0.55f, DOCK_ICON * 0.5f, minHeight)
         .firstOrNull { freePixels(it) >= needed } ?: minHeight
     val free = freePixels(logoHeight)
-    val scrolls = free < needed
+    // At the smallest size, let the gaps tighten to 1 dp before scrolling.
+    val scrolls = free < with(density) { 1.dp.roundToPx() * apps.size }
     val keepStockGaps = apps.none { it.widePackLogo != null } && free >= with(density) { 6.dp.roundToPx() * apps.size }
     val scrollState = rememberScrollState()
     Row(
@@ -543,7 +571,7 @@ private fun AppsRow(state: LauncherState, focusKey: (String) -> FocusRequester, 
                 )
             }
             when {
-                scrolls -> Spacer(Modifier.width(minGap))
+                scrolls -> Spacer(Modifier.width(gap))
                 keepStockGaps -> Spacer(Modifier.width(6.dp))
                 else -> Spacer(Modifier.weight(1f))
             }

@@ -363,24 +363,56 @@ class PreviewShots {
         val frame = BitmapFactory.decodeFile(File(outDir, "home-dock-$count.png").path)
         val dot = frame.getPixel((first.left + first.width * 34 / 260).toInt(), first.center.y.toInt())
         assertTrue("first logo faded", android.graphics.Color.red(dot) > 195)
+        assertMarkAligned(frame, first, first.center.y)
+    }
+
+    private fun assertMarkAligned(frame: Bitmap, bounds: Rect, y: Float) {
+        val heading = compose.onNodeWithText("Continue watching").fetchSemanticsNode().boundsInRoot
+        val inkLeft = (bounds.left.toInt() until bounds.right.toInt()).first { x ->
+            val color = frame.getPixel(x, y.toInt())
+            maxOf(android.graphics.Color.red(color), android.graphics.Color.blue(color)) > 148
+        }
+        assertEquals("first visible mark edge lines up with heading", heading.left, inkLeft.toFloat(), 4f)
     }
 
     @Test fun twoPinnedLogosEndAtScreenCentre() = verifyFittingDock(2, 39.6f)
     @Test fun fivePinnedLogosStayStillAcrossFocusMoves() = verifyFittingDock(5, 39.6f)
     @Test fun tenPinnedLogosShrinkToFit() = verifyFittingDock(10, 29.7f)
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun smallSquarePackMarkLinesUpWithHeading() {
+        val state = wordmarkDock(2)
+        val square = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) }
+        val first = state.pinnedApps.first().copy(packIcon = square.asImageBitmap())
+        state.apps = listOf(first, state.pinnedApps.last())
+        val button = compose.onNode(hasText(first.label) and hasClickAction())
+        shoot("home-dock-square", state) {
+            button.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        }
+        val frame = BitmapFactory.decodeFile(File(outDir, "home-dock-square.png").path)
+        assertMarkAligned(frame, button.fetchSemanticsNode().boundsInRoot, captionCentre())
+        assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
     @Test fun stockDockKeepsItsSpacingAndEmptyDockKeepsAllAppsCentred() {
         val state = newState()
+        fun slot(app: AppEntry) = compose.onNode(hasText(app.label) and hasClickAction())
+        val first = slot(state.pinnedApps.first())
         shoot("home-dock-stock", state) {
-            for ((i, app) in state.pinnedApps.withIndex()) {
-                val slot = compose.onNode(hasText(app.label) and hasClickAction()).fetchSemanticsNode().boundsInRoot
-                assertEquals(132f + i * 148f, slot.center.x, 1f)
-            }
-            assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
-            compose.runOnIdle { state.apps = emptyList() }
-            compose.mainClock.advanceTimeBy(400)
-            assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
+            first.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         }
+        val bounds = first.fetchSemanticsNode().boundsInRoot
+        val frame = BitmapFactory.decodeFile(File(outDir, "home-dock-stock.png").path)
+        // At density 2 the resting mark is centered 45 px below its slot's top.
+        assertMarkAligned(frame, bounds, bounds.top + 45)
+        for ((i, app) in state.pinnedApps.withIndex()) {
+            assertEquals(bounds.center.x + i * 148f, slot(app).fetchSemanticsNode().boundsInRoot.center.x, 1f)
+        }
+        assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
+        compose.runOnIdle { state.apps = emptyList() }
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(960f, allAppsButton().fetchSemanticsNode().boundsInRoot.center.x, 1f)
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -399,6 +431,10 @@ class PreviewShots {
                 compose.mainClock.advanceTimeBy(400)
                 dockButton(pins[i].label).assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
             }
+            dockButton(pins.first().label).assertIsFocused()
+            compose.runOnIdle { state.startMove(pins.first()) }
+            compose.mainClock.advanceTimeBy(400)
+            dockButton(pins.first().label).performKeyInput { pressKey(Key.DirectionUp) }
             dockButton(pins.first().label).assertIsFocused()
         }
     }
