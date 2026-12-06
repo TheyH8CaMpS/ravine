@@ -81,7 +81,10 @@ class HomeButtonService : AccessibilityService() {
     /** The Netflix button opens the chosen app instead (D47); while the menu is learning, its code is recorded. */
     private fun netflixKey(event: KeyEvent): Boolean {
         val code = event.keyCode
-        if (NetflixButton.playerControl(code)) return false
+        val learned = remote.getInt(NetflixButton.KEY, -1)
+        // Media and volume keys always reach the player, unless one of them is the button already learned
+        // (the existing single-press mapping must keep working whatever code the remote sends).
+        if (code != learned && NetflixButton.playerControl(code)) return false
         if (remote.getBoolean(NetflixButton.LEARNING, false) && !NetflixButton.ordinary(code)) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 remote.edit().putInt(NetflixButton.KEY, code)
@@ -90,7 +93,7 @@ class HomeButtonService : AccessibilityService() {
             }
             return true
         }
-        if (code != remote.getInt(NetflixButton.KEY, -1) || code == -1) return false
+        if (code != learned || code == -1) return false
         val target = remote.getString(NetflixButton.TARGET, "") ?: ""
         if (target.isEmpty()) return false
         val enabled = NetflixButton.doubleScoresOverride(remote) ?: CourtsideGuide.configured(this)
