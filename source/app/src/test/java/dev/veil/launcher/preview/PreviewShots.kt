@@ -486,11 +486,42 @@ class PreviewShots {
             }
         }
 
+        val label = compose.onNodeWithText("Continue watching")
         val show = requireNotNull(watch.backdrop)
-        move(dock, Key.DirectionUp, card, show)
+        move(dock, Key.DirectionUp, label, wallpaper)
+        capture("continue-label-focused")
+        move(label, Key.DirectionUp, topBar, wallpaper)
+        move(topBar, Key.DirectionDown, label, wallpaper)
+        move(label, Key.DirectionDown, dock, wallpaper)
+        move(dock, Key.DirectionUp, label, wallpaper)
+        move(label, Key.DirectionRight, card, show)
+        move(card, Key.DirectionLeft, label, wallpaper)
+        move(label, Key.DirectionCenter, card, show)
         move(card, Key.DirectionDown, dock, wallpaper)
-        move(dock, Key.DirectionUp, card, show)
-        move(card, Key.DirectionUp, topBar, wallpaper)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun headingCanEnterCardsAfterTheFirstHasScrolledAway() {
+        val state = newState()
+        val movie = state.items.single()
+        state.items = (1..8).map { movie.copy(title = "Preview film $it", imdb = null) }
+        shoot("continue-long-row", state)
+        val label = compose.onNodeWithText("Continue watching")
+        val focused = compose.onNode(isFocused() and hasClickAction())
+        fun press(key: Key) {
+            focused.performKeyInput { pressKey(key) }
+            compose.mainClock.advanceTimeBy(500)
+        }
+        press(Key.DirectionUp)
+        label.assertIsFocused()
+        press(Key.DirectionRight)
+        repeat(state.items.size - 1) { press(Key.DirectionRight) }
+        compose.onNode(hasText(state.items.last().title) and hasClickAction()).assertIsFocused()
+        press(Key.DirectionDown)
+        press(Key.DirectionUp)
+        label.assertIsFocused()
+        press(Key.DirectionCenter)
+        compose.onNode(hasText(state.items.first().title) and hasClickAction()).assertIsFocused()
     }
 
     /** Nothing in progress: no Continue Watching row (owner, minimalist). */
@@ -502,10 +533,10 @@ class PreviewShots {
         shoot("scores-remote-focus", state)
 
         val dock = compose.onNode(hasText(state.pinnedApps.first().label) and hasClickAction())
-        val card = compose.onNode(hasText(state.items.single().title) and hasClickAction())
+        val label = compose.onNodeWithText("Continue watching")
         val scores = compose.onNode(hasText("Scores") and hasClickAction())
         dock.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
-        card.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        label.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         scores.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         assertTrue(state.scores.open)
     }
@@ -514,6 +545,7 @@ class PreviewShots {
     @Test fun topBarRemembersItsLastFocusWithoutContinueWatching() {
         val state = scoresState().also { it.items = emptyList() }
         shoot("top-bar-remote-focus", state)
+        compose.onNodeWithText("Continue watching").assertDoesNotExist()
 
         val focused = compose.onNode(isFocused() and hasClickAction())
         val scores = compose.onNode(hasText("Scores") and hasClickAction())
@@ -767,6 +799,7 @@ class PreviewShots {
             compose.onNode(movieCard and hasText(movie.remainingLine)).assertIsDisplayed()
         }
         compose.onNode(isFocused() and hasClickAction()).performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNodeWithText("Continue watching").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         compose.mainClock.advanceTimeBy(1000)
         compose.onNode(card).assertIsFocused()
         val hero = compose.onNodeWithText(episode.heroLine, useUnmergedTree = true)
