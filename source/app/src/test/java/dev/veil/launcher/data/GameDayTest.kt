@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.OffsetDateTime
+import java.time.ZoneId
 
 /** Game-day parsing and selection, against trimmed real ESPN responses (src/test/resources/gameday). */
 class GameDayTest {
@@ -35,6 +36,49 @@ class GameDayTest {
         assertEquals(54, live.ourScore)
         assertEquals(50, live.theirScore)
         assertEquals("4:12 - 3rd", live.detail)
+    }
+
+    @Test fun postponedGamesAreExcludedFromTheSchedule() {
+        val games = EspnParse.events(json("lakers-off-day-schedule.json"), MyTeams.LAKERS)
+        assertEquals(listOf("next", "older-final", "overnight-final"), games.map { it.id })
+    }
+
+    @Test fun offDaySelectsTheNextGameAndTheFinalFromAnOvernightGame() {
+        val games = EspnParse.events(json("lakers-off-day-schedule.json"), MyTeams.LAKERS)
+        val summaries = GameDay.offDaySummaries(
+            mapOf(MyTeams.LAKERS.key to games), setOf(MyTeams.LAKERS.key),
+            at("2026-11-20T17:00Z"), ZoneId.of("America/Los_Angeles"),
+        )
+        val row = summaries.single()
+        assertEquals("Kings", row.next?.opponent)
+        assertFalse(row.next!!.home)
+        assertEquals(at("2026-11-22T19:30Z"), row.next.startMs)
+        assertEquals("Hornets", row.last?.opponent)
+        assertEquals("Final/OT", row.last?.detail)
+        assertEquals(true, row.last?.won)
+        assertEquals(118, row.last?.ourScore)
+        assertEquals(114, row.last?.theirScore)
+    }
+
+    @Test fun teamsPlayingTodayAndDisabledTeamsHaveNoExtraRow() {
+        val lakers = MyTeams.LAKERS
+        val games = EspnParse.events(json("lakers-off-day-schedule.json"), lakers)
+        val schedules = mapOf(lakers.key to games)
+        val zone = ZoneId.of("America/Los_Angeles")
+        assertTrue(GameDay.offDaySummaries(schedules, setOf(lakers.key), at("2026-11-22T17:00Z"), zone).isEmpty())
+        assertTrue(GameDay.offDaySummaries(schedules, setOf(MyTeams.RAIDERS.key), at("2026-11-20T17:00Z"), zone).isEmpty())
+    }
+
+    @Test fun teamsWithoutAnUpcomingGameKeepTheirLastResultInMenuOrder() {
+        val lakers = MyTeams.LAKERS
+        val dodgers = MyTeams.DODGERS
+        val last = EspnParse.events(json("lakers-off-day-schedule.json"), lakers).last()
+        val schedules = mapOf(lakers.key to listOf(last), dodgers.key to listOf(last.copy(team = dodgers)))
+        val summaries = GameDay.offDaySummaries(
+            schedules, setOf(lakers.key, dodgers.key), at("2026-11-28T17:00Z"), ZoneId.of("America/Los_Angeles"),
+        )
+        assertEquals(listOf(dodgers, lakers), summaries.map { it.team })
+        assertTrue(summaries.all { it.next == null && it.last?.id == last.id })
     }
 
     @Test fun homeGameIsOnlyLiveWhileItsScoreIsFresh() {

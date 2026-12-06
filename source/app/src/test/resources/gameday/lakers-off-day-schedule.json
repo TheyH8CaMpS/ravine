@@ -1,0 +1,48 @@
+{
+  "events": [
+    {
+      "id": "next",
+      "date": "2026-11-22T19:30Z",
+      "competitions": [{
+        "status": {"type": {"name": "STATUS_SCHEDULED", "state": "pre"}},
+        "competitors": [
+          {"homeAway": "away", "team": {"id": "13"}},
+          {"homeAway": "home", "team": {"id": "26", "shortDisplayName": "Kings", "abbreviation": "SAC"}}
+        ]
+      }]
+    },
+    {
+      "id": "older-final",
+      "date": "2026-11-17T03:30Z",
+      "competitions": [{
+        "status": {"type": {"name": "STATUS_FINAL", "state": "post"}},
+        "competitors": [
+          {"homeAway": "home", "team": {"id": "13"}, "score": {"value": 101}},
+          {"homeAway": "away", "team": {"id": "5", "shortDisplayName": "Cavaliers", "abbreviation": "CLE"}, "score": {"value": 106}}
+        ]
+      }]
+    },
+    {
+      "id": "postponed",
+      "date": "2026-11-21T19:00Z",
+      "competitions": [{
+        "status": {"type": {"name": "STATUS_POSTPONED", "state": "pre"}},
+        "competitors": [
+          {"homeAway": "home", "team": {"id": "13"}},
+          {"homeAway": "away", "team": {"id": "8", "shortDisplayName": "Pistons", "abbreviation": "DET"}}
+        ]
+      }]
+    },
+    {
+      "id": "overnight-final",
+      "date": "2026-11-20T07:00Z",
+      "competitions": [{
+        "status": {"type": {"name": "STATUS_FINAL_OVERTIME", "state": "post", "completed": true, "shortDetail": "Final/OT"}},
+        "competitors": [
+          {"homeAway": "home", "team": {"id": "13"}, "score": {"displayValue": "118"}},
+          {"homeAway": "away", "team": {"id": "30", "shortDisplayName": "Hornets", "abbreviation": "CHA"}, "score": {"displayValue": "114"}}
+        ]
+      }]
+    }
+  ]
+}

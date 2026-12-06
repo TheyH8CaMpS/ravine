@@ -82,10 +82,15 @@ import dev.veil.launcher.data.CourtsideScores
 import dev.veil.launcher.data.CourtsideScores.Score
 import dev.veil.launcher.data.LIVE_SCORE_MAX_AGE_MS
 import dev.veil.launcher.data.MyTeams
+import dev.veil.launcher.data.TeamScheduleSummary
 import dev.veil.launcher.data.YouTubeShows
 import dev.veil.launcher.state.ScoresState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Date
 
 // Scores panel (PROJECT.md D49): Courtside's scoreboard in a sheet from the right, the photo still in view.
 // Two levels only: the list (tabs by league) and a game's page; Back always goes up one.
@@ -158,6 +163,10 @@ private const val SCORE_LOAD_FAILED = "Couldn't load. Press OK to retry"
 private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: LauncherState, s: ScoresState, now: Long, stale: Boolean) {
     val context = LocalContext.current
     val firstRow = remember { FocusRequester() }
+    val games = s.gamesFor(s.tab)
+    val zone = ZoneId.systemDefault()
+    val offDay = if (s.tab == ScoresState.YOURS) state.gameDay.offDaySummaries(now, zone, s.games) else emptyList()
+    val summariesOnly = games.isEmpty() && offDay.isNotEmpty()
     Eyebrow("Courtside")
     Text("Scores", style = Type.Title, fontSize = 18.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 3.dp))
     Text(
@@ -195,14 +204,15 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: Laun
     } else if (s.tab == ScoresState.NOTABLE) {
         NotableView(s, firstRow, rowKeys)
     } else {
-        val games = s.gamesFor(s.tab)
         val sections = listOf(
             (if (stale) "Last reported" else "Live now") to games.filter { it.live },
             "Later today" to games.filter { !it.live && !it.final }.sortedBy { it.startMs },
             "Final" to games.filter { it.final },
         ).filter { it.second.isNotEmpty() }
         val list = key(s.tab) { rememberLazyListState() }
-        LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth()) {
+        // The list holds focus on off days so Left/Right still work without focusing each summary.
+        val listFocus = if (summariesOnly) Modifier.focusRequester(firstRow).then(rowKeys).focusable() else Modifier
+        LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth().then(listFocus)) {
             sections.forEachIndexed { i, (name, gs) ->
                 item(key = "h-$name") { Section(name) }
                 itemsIndexed(gs, key = { _, g -> g.id }) { index, g ->
@@ -210,12 +220,14 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: Laun
                     GameRow(g, context, m.then(rowKeys), stale, showLeague = s.tab == ScoresState.MORE) { Sfx.open(); s.openGame(g) }
                 }
             }
-            if (sections.isEmpty()) item {
+            offDay.forEach { summary ->
+                item(key = "off-day-${summary.team.key}") { OffDayRow(summary, context, zone) }
+            }
+            if (sections.isEmpty() && offDay.isEmpty()) item {
                 NoteRow(
                     when {
                         s.failed -> "Courtside unreachable. Retrying shortly."
                         s.loading && s.games.isEmpty() -> "Loading…"
-                        s.tab == ScoresState.YOURS -> "No Raiders, Dodgers or Lakers games today."
                         else -> "No games today."
                     },
                     Modifier.focusRequester(firstRow).then(rowKeys),
@@ -223,15 +235,49 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(state: Laun
             }
         }
     }
-    Hint(if (s.tab == ScoresState.STANDINGS) "▲ ▼ scroll  ·  ◀ ▶ tabs  ·  Back close" else "OK game details  ·  ◀ ▶ tabs  ·  Back close")
+    Hint(when {
+        s.tab == ScoresState.STANDINGS -> "▲ ▼ scroll  ·  ◀ ▶ tabs  ·  Back close"
+        summariesOnly -> "◀ ▶ tabs  ·  Back close"
+        else -> "OK game details  ·  ◀ ▶ tabs  ·  Back close"
+    })
     // Focus sits on the first row of the tab (a game, a team, or the "nothing today" line), re-placed whenever
     // the tab or its content changes underneath it.
     val shape = when (s.tab) {
         ScoresState.STANDINGS -> s.standings.size
         ScoresState.NOTABLE -> s.notable.size
-        else -> s.gamesFor(s.tab).size
+        else -> games.size
     }
-    LaunchedEffect(s.tab, shape, s.standingsFailed) { delay(60); runCatching { firstRow.requestFocus() } }
+    LaunchedEffect(s.tab, shape, summariesOnly, s.standingsFailed) { delay(60); runCatching { firstRow.requestFocus() } }
+}
+
+@Composable
+private fun OffDayRow(summary: TeamScheduleSummary, context: android.content.Context, zone: ZoneId) {
+    val next = summary.next?.let { game ->
+        val date = Instant.ofEpochMilli(game.startMs).atZone(zone)
+        val day = date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+        val time = android.text.format.DateFormat.getTimeFormat(context).format(Date(game.startMs))
+        "${if (game.home) "vs" else "at"} ${game.opponent}  ·  $day  ·  $time"
+    } ?: "Season over"
+    val last = summary.last?.let { game ->
+        val outcome = when {
+            game.ourScore == game.theirScore -> "T"
+            game.won == true -> "W"
+            else -> "L"
+        }
+        "$outcome ${game.ourScore}–${game.theirScore} ${if (game.home) "vs" else "at"} ${game.opponent}"
+    } ?: "Result unavailable"
+    Row(
+        Modifier.fillMaxWidth().padding(top = 7.dp).clip(RoundedCornerShape(7.dp))
+            .background(Veil.Text.copy(alpha = 0.05f)).padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(summary.team.name, Modifier.width(70.dp), color = Color(summary.team.color), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Next  ·  $next", style = Type.Body, color = Veil.Text, fontSize = 9.sp)
+            Text("Last  ·  $last", style = Type.Body, color = Dim, fontSize = 9.sp)
+        }
+    }
 }
 
 @Composable

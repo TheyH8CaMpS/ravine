@@ -79,6 +79,8 @@ data class Game(
     val won: Boolean? get() = if (state == State.FINAL && ourScore != null && theirScore != null) ourScore > theirScore else null
 }
 
+internal data class TeamScheduleSummary(val team: Team, val next: Game?, val last: Game?)
+
 /** Where games come from. ESPN today; Courtside later (docs/courtside.md). */
 interface GameSource {
     /** This team's games (any order); network, call off the main thread. */
@@ -110,6 +112,8 @@ class EspnSource : GameSource {
  * fetched for [Team.league] (EspnSource always does).
  */
 object EspnParse {
+    private val skippedStatuses = setOf("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_CANCELLED")
+
     fun events(root: JSONObject, team: Team): List<Game> {
         val events = root.optJSONArray("events") ?: return emptyList()
         return (0 until events.length()).mapNotNull { i -> runCatching { event(events.getJSONObject(i), team) }.getOrNull() }
@@ -122,6 +126,7 @@ object EspnParse {
         val us = sides.firstOrNull { it.optJSONObject("team")?.optString("id") == team.espnId } ?: return null
         val them = sides.firstOrNull { it !== us } ?: return null
         val type = c.optJSONObject("status")?.optJSONObject("type")
+        if (type?.optString("name") in skippedStatuses) return null
         val state = when (type?.optString("state")) {
             "in" -> Game.State.LIVE
             "post" -> Game.State.FINAL
@@ -172,7 +177,9 @@ object GameDay {
     fun wallpaperRotation(now: Long, enabled: Set<String>): WallpaperRotation =
         WallpaperRotation.at(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()), wallpaperGames.filter { it.team.key in enabled })
 
-    private val schedules = HashMap<String, List<Game>>()
+    /** A snapshot that UI readers can use while the next schedule refresh is in progress. */
+    @Volatile internal var cachedSchedules: Map<String, List<Game>> = emptyMap()
+        private set
     private var lastSchedule = 0L
     private var lastRefresh = 0L
     private var scheduleTeams: Set<String> = emptySet()
@@ -183,7 +190,7 @@ object GameDay {
 
     /** Tests and previews: forget cached schedules. */
     @Synchronized internal fun reset() {
-        schedules.clear()
+        cachedSchedules = emptyMap()
         lastSchedule = 0L
         lastRefresh = 0L
         scheduleTeams = emptySet()
@@ -196,15 +203,17 @@ object GameDay {
         val teams = MyTeams.all.filter { it.key in enabledTeams(context) }
         val keys = teams.map { it.key }.toSet()
         if (keys != scheduleTeams || now - lastSchedule > 3 * 60 * 60_000L) {
+            val schedules = cachedSchedules.toMutableMap()
             teams.forEach { t -> runCatching { source.schedule(t) }.getOrNull()?.let { schedules[t.key] = it } }
             schedules.keys.retainAll(keys)
+            cachedSchedules = schedules.toMap()
             scheduleTeams = keys
             lastSchedule = now
             // Schedules carry no live scores: fetch the scoreboard right away (a game in progress showed
             // "Lakers 0 · Jazz 0" for its first minute, caught by a preview during the real Nov 18 game).
             lastRefresh = 0L
         }
-        var pick = pick(schedules.values.flatten(), now)
+        var pick = pick(cachedSchedules.values.flatten(), now)
         if (pick != null) {
             val soon = pick.state == Game.State.PRE && now >= pick.startMs - 15 * 60_000L
             val every = when {
@@ -216,17 +225,38 @@ object GameDay {
                 lastRefresh = now
                 runCatching { source.refresh(pick!!) }.getOrNull()?.let { fresh ->
                     val updated = fresh.copy(refreshedAt = now)
-                    schedules[fresh.team.key] = schedules[fresh.team.key].orEmpty().map { if (it.id == fresh.id) updated else it }
+                    val schedule = cachedSchedules[fresh.team.key].orEmpty()
+                    cachedSchedules = cachedSchedules + (fresh.team.key to schedule.map { if (it.id == fresh.id) updated else it })
                     pick = updated
                 }
             }
         }
-        wallpaperGames = schedules.values.flatten().filter {
+        wallpaperGames = cachedSchedules.values.flatten().filter {
             it.state == Game.State.LIVE || it.startMs in (now - 2 * 86_400_000L)..(now + 86_400_000L)
         }
         current = pick?.takeIf { it.inWindow(now) || it.state == Game.State.PRE }
             ?.let { g -> if (decorateWithCourtside) runCatching { CourtsideGuide.decorate(context, g, now) }.getOrDefault(g) else g }
         return current
+    }
+
+    internal fun offDaySummaries(
+        schedules: Map<String, List<Game>>,
+        enabled: Set<String>,
+        now: Long,
+        zone: ZoneId,
+        scoresToday: List<CourtsideScores.Score> = emptyList(),
+    ): List<TeamScheduleSummary> {
+        fun day(time: Long) = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
+        val today = day(now)
+        return MyTeams.all.filter { it.key in enabled }.mapNotNull { team ->
+            val games = schedules[team.key].orEmpty()
+            val listedToday = scoresToday.any { it.league == team.league.label && it.team(team.espnId) != null }
+            if (listedToday || games.any { day(it.startMs) == today }) return@mapNotNull null
+            val next = games.filter { it.state == Game.State.PRE && it.startMs > now }.minByOrNull { it.startMs }
+            val last = games.filter { it.state == Game.State.FINAL && it.startMs < now && it.won != null }
+                .maxByOrNull { it.startMs }
+            if (next == null && last == null) null else TeamScheduleSummary(team, next, last)
+        }
     }
 
     /**
