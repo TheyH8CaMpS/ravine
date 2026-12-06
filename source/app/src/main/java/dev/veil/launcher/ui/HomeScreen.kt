@@ -22,9 +22,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +45,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +73,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -87,6 +92,7 @@ import kotlinx.coroutines.launch
 
 private val EDGE = 48.dp
 private const val CONTINUE_LABEL = "continue-label"
+private val DOCK_TOP = 6.dp
 
 @Composable
 fun HomeScreen(state: LauncherState) {
@@ -191,14 +197,20 @@ fun HomeScreen(state: LauncherState) {
                     ContinueRow(state, dockFocus, focusKey)
                     Spacer(Modifier.height(14.dp))
                 }
-                // Owner (D53): the photo's caption sits small in the bottom-right corner, level with the dock,
-                // so the left side isn't stacked.
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Box(Modifier.weight(1f)
-                        .toContinueLabel(Key.DirectionUp, labelFocus.takeIf { state.movingPkg == null })
-                        .focusRequester(dockFocus).focusGroup()) { AppsRow(state, focusKey) }
-                    if (music == null && !showArt && wallpaper != null) {
-                        WallpaperCaption(wallpaper, Modifier.padding(start = 16.dp, end = EDGE, bottom = 6.dp))
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    // End the dock half a slot beyond the centre so the four-dot mark sits on it.
+                    val dockWidth = maxWidth / 2 + DOCK_ITEM_WIDTH / 2
+                    val marksCentre = with(LocalDensity.current) { (DOCK_TOP + DOCK_ITEM_TOP + DOCK_ICON / 2).roundToPx() }
+                    Row(Modifier.fillMaxWidth()) {
+                        AppsRow(state, focusKey, dockWidth, Modifier.width(dockWidth).alignBy { marksCentre }
+                            .toContinueLabel(Key.DirectionUp, labelFocus.takeIf { state.movingPkg == null })
+                            .focusRequester(dockFocus).focusGroup())
+                        if (music == null && !showArt && wallpaper != null) {
+                            Box(
+                                Modifier.weight(1f).alignBy { it.measuredHeight / 2 }.padding(start = 16.dp, end = EDGE),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) { WallpaperCaption(wallpaper, Modifier) }
+                        }
                     }
                 }
             }
@@ -497,34 +509,47 @@ private fun MessagePill(title: String, body: String, onClick: () -> Unit, modifi
 }
 
 @Composable
-private fun AppsRow(state: LauncherState, focusKey: (String) -> FocusRequester) {
-    val listState = rememberLazyListState()
-    LazyRow(
-        state = listState,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        contentPadding = PaddingValues(start = EDGE - 16.dp, end = EDGE, top = 6.dp, bottom = 4.dp),
-        modifier = Modifier.fillMaxWidth()
-            .edgeFade(left = listState.canScrollBackward, right = listState.canScrollForward),
+private fun AppsRow(state: LauncherState, focusKey: (String) -> FocusRequester, width: Dp, modifier: Modifier) {
+    val apps = state.pinnedApps
+    val density = LocalDensity.current
+    val start = EDGE - 16.dp
+    val minGap = 2.dp
+    // Count the same rounded pixels the row measures, including the arrows in move mode.
+    fun freePixels(height: Dp) = with(density) {
+        width.roundToPx() - start.roundToPx() - DOCK_ITEM_WIDTH.roundToPx() - apps.sumOf { app ->
+            dockSlotWidth(dockLogoWidth(app, height), state.movingPkg == app.pkg).roundToPx()
+        }
+    }
+    val needed = with(density) { minGap.roundToPx() * apps.size }
+    val minHeight = DOCK_ICON * 0.45f
+    val logoHeight = listOf(DOCK_LOGO_HEIGHT, DOCK_ICON * 0.55f, DOCK_ICON * 0.5f, minHeight)
+        .firstOrNull { freePixels(it) >= needed } ?: minHeight
+    val free = freePixels(logoHeight)
+    val scrolls = free < needed
+    val keepStockGaps = apps.none { it.widePackLogo != null } && free >= with(density) { 6.dp.roundToPx() * apps.size }
+    val scrollState = rememberScrollState()
+    Row(
+        modifier.then(if (scrolls) Modifier.horizontalScroll(scrollState) else Modifier)
+            .padding(start = start, top = DOCK_TOP, bottom = 4.dp),
     ) {
-        itemsIndexed(state.pinnedApps, key = { _, a -> a.pkg }) { _, app ->
-            val moving = state.movingPkg == app.pkg
-            AppPill(
-                app = app,
-                style = state.dockMarks,
-                moving = moving,
-                onClick = { if (!moving) state.launch(app) },
-                onLongClick = { if (!moving) state.sheet = AppSheet(app, fromHome = true) },
-                modifier = Modifier
-                    .remembered(state, "app:${app.pkg}", focusKey)
-                    .moveKeys(state, app, moving),
-            )
+        for (app in apps) {
+            key(app.pkg) {
+                val moving = state.movingPkg == app.pkg
+                AppPill(
+                    app = app, style = state.dockMarks, moving = moving, logoHeight = logoHeight,
+                    onClick = { if (!moving) state.launch(app) },
+                    onLongClick = { if (!moving) state.sheet = AppSheet(app, fromHome = true) },
+                    modifier = Modifier.remembered(state, "app:${app.pkg}", focusKey).moveKeys(state, app, moving),
+                )
+            }
+            when {
+                scrolls -> Spacer(Modifier.width(minGap))
+                keepStockGaps -> Spacer(Modifier.width(6.dp))
+                else -> Spacer(Modifier.weight(1f))
+            }
         }
-        item(key = "all-apps") {
-            AllAppsPill(
-                onClick = { state.screen = Screen.DRAWER },
-                modifier = Modifier.remembered(state, "all-apps", focusKey),
-            )
-        }
+        if (apps.isEmpty() || keepStockGaps) Spacer(Modifier.weight(1f))
+        AllAppsPill(onClick = { state.screen = Screen.DRAWER }, modifier = Modifier.remembered(state, "all-apps", focusKey))
     }
 }
 
