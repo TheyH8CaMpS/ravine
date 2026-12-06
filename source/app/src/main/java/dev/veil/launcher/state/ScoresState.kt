@@ -269,8 +269,10 @@ class ScoresState internal constructor(
         if (t == STANDINGS) loadStandings()
     }
 
+    private val STANDINGS_LEAGUES = listOf("NFL", "NBA", "NCAAF", "MLB")
+
     /** Standings change slowly: loaded at most every 10 minutes. */
-    fun loadStandings(leagues: List<String> = listOf("NFL", "NBA", "NCAAF", "MLB")) {
+    fun loadStandings(leagues: List<String> = STANDINGS_LEAGUES) {
         val now = System.currentTimeMillis()
         val needed = leagues.filter { now - (standingsLoaded[it] ?: 0L) >= 10 * 60_000L }
         if (standingsRequest?.isActive == true || needed.isEmpty()) return
@@ -292,7 +294,9 @@ class ScoresState internal constructor(
                 standingsFailed = true
             } else {
                 loaded.forEach { standingsLoaded[it.first] = now }
-                standings = standings.filterNot { old -> loaded.any { it.first == old.first } } + loaded
+                // Your teams can load one league before the Standings tab loads the rest: keep the tab's order.
+                standings = (standings.filterNot { old -> loaded.any { it.first == old.first } } + loaded)
+                    .sortedBy { STANDINGS_LEAGUES.indexOf(it.first).let { i -> if (i < 0) Int.MAX_VALUE else i } }
             }
         }
     }
