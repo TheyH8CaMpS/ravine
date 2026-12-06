@@ -241,6 +241,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
                     if (it.isFocused) focusedCardHasPage = page != null
                 }) { page?.let(s::openCached) }
             }
+            // Courtside's daily note (ravine#98): below the cards, above the out-of-season lines. Not focusable.
+            if (s.tab == ScoresState.YOURS) s.dailyNote(now)?.let { note -> item(key = "daily-note") { DailyNote(note) } }
             itemsIndexed(offDay.filterNot { it.inSeason }, key = { _, it -> it.team.key }) { _, summary ->
                 val date = summary.next?.let { Instant.ofEpochMilli(it.startMs).atZone(zone).format(DateTimeFormatter.ofPattern("MMM d")) }
                 val label = when {
@@ -941,6 +943,21 @@ private fun Section(name: String, logo: String? = null) {
 @Composable
 private fun Note(text: String) =
     Text(text, style = Type.Body, fontSize = 9.sp, color = Dim, modifier = Modifier.padding(top = 14.dp))
+
+/** A quiet AI note: eyebrow with an "AI-generated" label, then up to six lines of body text. No box, no colour. */
+@Composable
+private fun DailyNote(note: CourtsideScores.DailyNote) {
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(note.eyebrow, style = Type.Label, fontSize = 7.sp, color = Dim)
+            Text("  ·  AI-generated", style = Type.Label, fontSize = 6.5.sp, color = Dim.copy(alpha = 0.7f))
+        }
+        Text(
+            note.text, style = Type.Body, fontSize = 8.5.sp, lineHeight = 12.sp, color = Veil.Text.copy(alpha = 0.85f),
+            maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp),
+        )
+    }
+}
 
 @Composable
 private fun Hint(text: String) =

@@ -157,6 +157,32 @@ object CourtsideScores {
         )
     }
 
+    /**
+     * Courtside's two stored AI notes for the day (GET /api/tv/notes, courtside#305): the morning rundown of last
+     * night and Tonight's note, which is valid until [tonightUntil] (epoch ms). Display only (ravine#98).
+     */
+    data class DailyNotes(val rundown: String?, val tonight: String?, val tonightUntil: Long?)
+
+    /** The one note Your teams shows: (eyebrow, text). Tonight's while it hasn't expired, else the rundown. */
+    data class DailyNote(val eyebrow: String, val text: String)
+
+    fun parseNotes(text: String): DailyNotes {
+        val o = JSONObject(text)
+        val tonight = o.optJSONObject("tonight")
+        return DailyNotes(
+            rundown = o.optJSONObject("rundown")?.str("text"),
+            tonight = tonight?.str("text"),
+            tonightUntil = tonight?.takeIf { it.has("until") && !it.isNull("until") }?.optLong("until")?.takeIf { it > 0 },
+        )
+    }
+
+    fun noteToShow(notes: DailyNotes?, now: Long): DailyNote? = when {
+        notes == null -> null
+        notes.tonight != null && (notes.tonightUntil == null || notes.tonightUntil > now) -> DailyNote("Tonight", notes.tonight)
+        notes.rundown != null -> DailyNote("This morning", notes.rundown)
+        else -> null
+    }
+
     /** `/api/tv/notable`: a JSON array, best first. Rows without a stat line or a game to open are skipped. */
     fun parseNotable(text: String): List<Notable> = JSONArray(text).objects().mapNotNull { o ->
         val statLine = o.str("statLine") ?: return@mapNotNull null
