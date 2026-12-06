@@ -390,4 +390,41 @@ class ScoresStateTest {
         waitUntil { asked.count { it == yesterdayPath } == 2 }
         assertEquals(2, asked.count { it == yesterdayPath })
     }
+
+    // ravine#98: the daily note. A failed or 404 request shows nothing; two opens within 10 minutes make one request.
+    private fun notesState(answer: () -> String?, asked: MutableList<String>, now: LongArray) = ScoresState(
+        CoroutineScope(Dispatchers.Unconfined),
+        fetcher = { path -> asked += path; if (path == "/api/tv/notes") answer() else board("NBA-1") },
+        configured = { true },
+        cache = ScoresCache(File(tmp.root, "scores.json")),
+        today = { today },
+    ).also { it.clock = { now[0] } }
+
+    private val rundownOnly = """{"rundown":{"text":"Last night the Lakers lost in Phoenix."},"tonight":null}"""
+
+    @Test fun dailyNoteShowsTheRundownAndLoadsAtMostEveryTenMinutes() {
+        val asked = mutableListOf<String>()
+        val now = longArrayOf(1_765_000_000_000L)
+        val s = notesState({ rundownOnly }, asked, now)
+        s.show()
+        waitUntil { s.dailyNote() != null }
+        assertEquals(CourtsideScores.DailyNote("This morning", "Last night the Lakers lost in Phoenix."), s.dailyNote())
+        s.close(); s.show()
+        assertEquals(1, asked.count { it == "/api/tv/notes" })
+        now[0] += 10 * 60_000L
+        s.close(); s.show()
+        waitUntil { asked.count { it == "/api/tv/notes" } == 2 }
+        assertEquals(2, asked.count { it == "/api/tv/notes" })
+    }
+
+    @Test fun failedOr404NotesShowNothing() {
+        for (answer in listOf<() -> String?>({ null }, { throw java.io.IOException("offline") }, { "<html>Not found</html>" })) {
+            val asked = mutableListOf<String>()
+            val s = notesState(answer, asked, longArrayOf(1_765_000_000_000L))
+            s.show()
+            waitUntil { "/api/tv/notes" in asked }
+            Thread.sleep(50)
+            assertNull(s.dailyNote())
+        }
+    }
 }

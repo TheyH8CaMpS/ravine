@@ -232,4 +232,25 @@ class CourtsideScoresTest {
         assertTrue(CourtsideScores.parseDetail("{}").highlights.isEmpty())
         assertTrue(CourtsideScores.parseDetail("""{"highlights":null}""").highlights.isEmpty())
     }
+
+    // ravine#98: GET /api/tv/notes (courtside#305), and which note Your teams shows.
+    @Test fun dailyNotesPickTonightThenRundownThenNothing() {
+        val now = 1_765_000_000_000L
+        fun notes(rundown: String?, tonight: String?, until: Long?) = CourtsideScores.parseNotes(
+            org.json.JSONObject()
+                .put("rundown", rundown?.let { org.json.JSONObject().put("text", it) } ?: org.json.JSONObject.NULL)
+                .put("tonight", tonight?.let { t -> org.json.JSONObject().put("text", t).also { o -> until?.let { o.put("until", it) } } } ?: org.json.JSONObject.NULL)
+                .toString(),
+        )
+        val both = notes("Last night…", "Tonight…", now + 60_000)
+        assertEquals("Last night…", both.rundown)
+        assertEquals(now + 60_000, both.tonightUntil)
+        assertEquals(CourtsideScores.DailyNote("Tonight", "Tonight…"), CourtsideScores.noteToShow(both, now))
+        // Tonight's note past its `until` falls back to the morning rundown.
+        assertEquals(CourtsideScores.DailyNote("This morning", "Last night…"), CourtsideScores.noteToShow(both, now + 60_000))
+        assertEquals(CourtsideScores.DailyNote("This morning", "Last night…"), CourtsideScores.noteToShow(notes("Last night…", null, null), now))
+        assertNull(CourtsideScores.noteToShow(notes(null, null, null), now))
+        assertNull(CourtsideScores.noteToShow(notes(null, "Tonight…", now - 1), now))
+        assertNull(CourtsideScores.noteToShow(null, now))
+    }
 }

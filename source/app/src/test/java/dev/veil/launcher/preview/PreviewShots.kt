@@ -1409,9 +1409,20 @@ class PreviewShots {
     @Test fun scoresOffDay() = scoresOffDayPreview()
     @Test fun scoresSeasonOver() = scoresOffDayPreview(quietTeams = 1)
     @Test fun scoresAllOutOfSeason() = scoresOffDayPreview(quietTeams = 3)
+    // ravine#98: two team cards with Courtside's Tonight note below them, above the out-of-season line.
+    @Test fun scoresTonightNote() = scoresOffDayPreview(quietTeams = 1, notes = tonightNotes())
+
+    // Sample text for the preview only (not a real report).
+    private val tonightText = "The Lakers host the Kings at 7:30 after two road games. " +
+        "Sacramento comes in on the second night of a back-to-back, so the bench minutes could decide it. " +
+        "In the NFL, the Raiders have a short week before Thursday night in Denver."
+    private fun tonightNotes() = org.json.JSONObject()
+        .put("rundown", org.json.JSONObject().put("text", "Last night the Lakers lost 112–104 in Phoenix."))
+        .put("tonight", org.json.JSONObject().put("text", tonightText).put("until", System.currentTimeMillis() + 6 * 3_600_000L))
+        .toString()
 
     @OptIn(ExperimentalTestApi::class)
-    private fun scoresOffDayPreview(quietTeams: Int = 0) {
+    private fun scoresOffDayPreview(quietTeams: Int = 0, notes: String? = null) {
         val scheduleRequests = ConcurrentLinkedQueue<String>()
         val scoreRequests = ConcurrentLinkedQueue<String>()
         val today = LocalDate.now()
@@ -1439,9 +1450,10 @@ class PreviewShots {
         GameDay.tick(context)
         val state = scoresState(board = """{"games":[]}""", standings = mapOf("NFL" to nflConference, "NBA" to nbaConference))
 
-        val name = when (quietTeams) {
-            0 -> "scores-off-day"
-            1 -> "scores-season-over"
+        val name = when {
+            notes != null -> "scores-tonight-note"
+            quietTeams == 0 -> "scores-off-day"
+            quietTeams == 1 -> "scores-season-over"
             else -> "scores-all-out-of-season"
         }
         shoot(name, state) {
@@ -1452,6 +1464,7 @@ class PreviewShots {
                     path.contains("league=NFL") -> nflConference
                     path.contains("league=NBA") -> nbaConference
                     path.contains("league=MLB") -> """{"standings":{"groups":[]}}"""
+                    path.startsWith("/api/tv/notes") -> notes
                     else -> notableJson
                 }
             }
@@ -1492,6 +1505,13 @@ class PreviewShots {
         }
         compose.onNodeWithText("Result unavailable", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("No games today.", useUnmergedTree = true).assertDoesNotExist()
+        if (notes != null) {
+            compose.onNodeWithText("Tonight", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("AI-generated", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText(tonightText, useUnmergedTree = true).assertIsDisplayed()
+        } else {
+            compose.onNodeWithText("AI-generated", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
         assertEquals(MyTeams.all.map { it.key }, scheduleRequests.toList())
         assertEquals(if (quietTeams == 3) emptySet<String>() else cards.map { it.league.label }.toSet(),
             scoreRequests.filter { it.startsWith("/api/tv/standings") }.map { it.substringAfter("league=") }.toSet())

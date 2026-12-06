@@ -42,6 +42,9 @@ class ScoresState internal constructor(
         cache = ScoresCache(File(context.filesDir, "courtside-scores.json")),
     )
 
+    /** Wall clock in epoch ms; replaced in tests. */
+    internal var clock: () -> Long = { System.currentTimeMillis() }
+
     /** Configuration is local, so Scores stays reachable even when the provider isn't. */
     val available: Boolean get() = forceAvailable ?: configuredOnDevice
     internal var forceAvailable: Boolean? = null // previews
@@ -135,6 +138,7 @@ class ScoresState internal constructor(
         restoreToday()
         refresh()
         loadNotable()
+        loadNotes()
         if (tab == YESTERDAY) loadYesterday()
     }
 
@@ -164,6 +168,27 @@ class ScoresState internal constructor(
             .sortedBy { (league, _) -> order.indexOf(league).let { if (it < 0) Int.MAX_VALUE else it } }
             .map { (league, gs) -> league to gs.sortedByDescending { it.favorite } }
     }
+
+    /** Courtside's daily AI notes (ravine#98): display only, never used for scores, cards, standings or wallpaper. */
+    var notes by mutableStateOf<CourtsideScores.DailyNotes?>(null)
+        private set
+    private var notesLoaded = 0L
+    private var notesTried = false
+
+    /** Loaded on open, at most once every 10 minutes. A failure or 404 leaves nothing to show. */
+    fun loadNotes(now: Long = clock()) {
+        if (notesTried && now - notesLoaded < 10 * 60_000L) return
+        notesTried = true
+        notesLoaded = now
+        scope.launch {
+            notes = withContext(Dispatchers.IO) {
+                runCatching { fetcher("/api/tv/notes")?.let { CourtsideScores.parseNotes(it) } }.getOrNull()
+            }
+        }
+    }
+
+    /** The note for Your teams right now, or null. */
+    fun dailyNote(now: Long = clock()): CourtsideScores.DailyNote? = CourtsideScores.noteToShow(notes, now)
 
     /** Lines only change as games finish: loaded on open, at most every 10 minutes. */
     fun loadNotable(now: Long = System.currentTimeMillis()) {
