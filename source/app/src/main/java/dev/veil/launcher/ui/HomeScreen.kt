@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,16 +46,20 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -66,6 +71,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
@@ -76,8 +83,10 @@ import dev.veil.launcher.LauncherState
 import dev.veil.launcher.Screen
 import dev.veil.launcher.data.WatchItem
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val EDGE = 48.dp
+private const val CONTINUE_LABEL = "continue-label"
 
 @Composable
 fun HomeScreen(state: LauncherState) {
@@ -95,19 +104,21 @@ fun HomeScreen(state: LauncherState) {
         showArt -> hero?.backdrop
         else -> wallpaper?.url
     }
-    val firstFocus = remember { FocusRequester() }
     val requesters = remember { HashMap<String, FocusRequester>() }
     val focusKey: (String) -> FocusRequester = { k -> requesters.getOrPut(k) { FocusRequester() } }
 
+    val labelFocus = focusKey(CONTINUE_LABEL).takeIf { state.items.isNotEmpty() }
+    val dockFocus = remember { FocusRequester() }
+
     // On start and each time Home is pressed: go back to the item last used on Home (e.g. the app you
-    // launched); fall back to the first Continue Watching pill.
+    // launched); fall back to the dock, then the Continue watching heading.
     LaunchedEffect(state.homeTick, state.items.isEmpty(), state.connected) {
         delay(60)
         val last = state.lastFocusKey?.let { requesters[it] }
         val ok = last != null && runCatching { last.requestFocus() }.isSuccess
         // Ravine: start on the app dock (wallpaper in view), not on a show.
         val dock = (state.pinnedApps.firstOrNull()?.let { "app:${it.pkg}" } ?: "all-apps").let { requesters[it] }
-        if (!ok && !(dock != null && runCatching { dock.requestFocus() }.isSuccess)) runCatching { firstFocus.requestFocus() }
+        if (!ok && !(dock != null && runCatching { dock.requestFocus() }.isSuccess)) labelFocus?.requestFocus()
     }
 
     // Colour and frost come from the small card image (the same picture as the 4K backdrop): both are
@@ -165,7 +176,8 @@ fun HomeScreen(state: LauncherState) {
         GrainLayer(state.walls.grainLevel)
 
         Column(Modifier.fillMaxSize().padding(top = 26.dp, bottom = 22.dp)) {
-            TopBar(state, modifier = Modifier.zIndex(1f).recede(frostTop).padding(horizontal = EDGE))
+            TopBar(state, modifier = Modifier.zIndex(1f).recede(frostTop).padding(horizontal = EDGE)
+                .toContinueLabel(Key.DirectionDown, labelFocus.takeUnless { state.veilMenuOpen }))
             Spacer(Modifier.weight(1f))
             Column(Modifier.recede(frost)) {
                 if (music != null) MusicCaption(
@@ -176,13 +188,15 @@ fun HomeScreen(state: LauncherState) {
                 if (music != null || showArt || wallpaper == null) Spacer(Modifier.height(24.dp))
                 // Owner: nothing in progress → no row at all (minimalist).
                 if (state.items.isNotEmpty()) {
-                    ContinueRow(state, firstFocus, focusKey)
+                    ContinueRow(state, dockFocus, focusKey)
                     Spacer(Modifier.height(14.dp))
                 }
                 // Owner (D53): the photo's caption sits small in the bottom-right corner, level with the dock,
                 // so the left side isn't stacked.
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Box(Modifier.weight(1f)) { AppsRow(state, focusKey) }
+                    Box(Modifier.weight(1f)
+                        .toContinueLabel(Key.DirectionUp, labelFocus.takeIf { state.movingPkg == null })
+                        .focusRequester(dockFocus).focusGroup()) { AppsRow(state, focusKey) }
                     if (music == null && !showArt && wallpaper != null) {
                         WallpaperCaption(wallpaper, Modifier.padding(start = 16.dp, end = EDGE, bottom = 6.dp))
                     }
@@ -322,12 +336,56 @@ private fun HeroBody(hero: WatchItem?, state: LauncherState) {
     }
 }
 
+private fun Modifier.toContinueLabel(direction: Key, label: FocusRequester?): Modifier =
+    if (label == null) this else onPreviewKeyEvent { event ->
+        if (event.key == direction && event.type == KeyEventType.KeyDown) {
+            label.requestFocus()
+            true
+        } else false
+    }
+
 @Composable
-private fun ContinueRow(state: LauncherState, firstFocus: FocusRequester, focusKey: (String) -> FocusRequester) {
+private fun ContinueRow(state: LauncherState, dockFocus: FocusRequester, focusKey: (String) -> FocusRequester) {
+    val firstFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    fun enterCards() {
+        if (listState.firstVisibleItemIndex == 0) firstFocus.requestFocus()
+        else scope.launch {
+            listState.scrollToItem(0)
+            firstFocus.requestFocus()
+        }
+    }
+    var labelFocused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.padding(horizontal = EDGE), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text("Continue watching", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            val accent = Veil.Accent
+            Surface(
+                onClick = ::enterCards,
+                modifier = Modifier.remembered(state, CONTINUE_LABEL, focusKey)
+                    .focusProperties { down = dockFocus }
+                    .onPreviewKeyEvent { event ->
+                        if (event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown) {
+                            enterCards()
+                            true
+                        } else false
+                    }
+                    .focusSound().onFocusChanged { labelFocused = it.isFocused }
+                    .drawBehind {
+                        if (labelFocused) {
+                            val y = size.height + 2.dp.toPx()
+                            drawLine(accent, Offset(0f, y), Offset(14.dp.toPx(), y), 1.dp.toPx())
+                        }
+                    },
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color.Transparent, contentColor = Veil.Text.copy(alpha = 0.85f),
+                    focusedContainerColor = Color.Transparent, focusedContentColor = Veil.Text,
+                    pressedContainerColor = Color.Transparent, pressedContentColor = Veil.Text,
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+            ) {
+                Text("Continue watching", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
             if (state.items.size > 1) {
                 Text(
                     "${state.focusedIndex + 1} of ${state.items.size}",
@@ -367,7 +425,8 @@ private fun ContinueRow(state: LauncherState, firstFocus: FocusRequester, focusK
                         onClick = { state.open(item) },
                         onLongClick = { state.watchSheet = item },
                         modifier = Modifier
-                            .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                            .then(if (index == 0) Modifier.focusRequester(firstFocus)
+                                .focusProperties { left = focusKey(CONTINUE_LABEL) } else Modifier)
                             .remembered(state, "cw:${item.key}", focusKey)
                             .onFocusChanged { if (it.isFocused) { state.focused = item; state.focusedIndex = index } },
                     )
