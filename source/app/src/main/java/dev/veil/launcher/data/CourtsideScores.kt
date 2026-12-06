@@ -80,26 +80,51 @@ object CourtsideScores {
         java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
     }.getOrDefault(0L)
 
+    private val matchupSeparator = Regex("""@|\b(?:at|vs?)\b\.?""", RegexOption.IGNORE_CASE)
+    private val nonWord = Regex("""[^\p{L}\p{N}]+""")
+
+    private fun words(text: String) = nonWord.replace(text.lowercase(), " ").trim()
+
+    private fun Team.matchesSide(text: String): Boolean {
+        val side = words(text)
+        if (side.isEmpty()) return false
+        val teamName = words(name)
+        // The guide can use a full name where the feed has a short name, or just the nickname.
+        return listOf(teamName, words(abbr)).any { it.isNotEmpty() && " $side ".contains(" $it ") } ||
+            teamName.endsWith(" $side")
+    }
+
+    private fun channelLabel(channel: JSONObject, teams: List<Team>): String? {
+        val name = CourtsideGuide.cleanName(channel.str("name") ?: return null)
+        if (name.isEmpty()) return null
+        if (teams.size == 2) {
+            val (away, home) = teams
+            for (separator in matchupSeparator.findAll(name)) {
+                val left = name.substring(0, separator.range.first)
+                val right = name.substring(separator.range.last + 1)
+                if ((away.matchesSide(left) && home.matchesSide(right)) ||
+                    (home.matchesSide(left) && away.matchesSide(right))) return null
+            }
+        }
+        return channel.str("number")?.trim()?.let { "$it · $name" } ?: name
+    }
+
     fun parseScores(text: String): List<Score> = JSONObject(text).optJSONArray("games").objects().map { g ->
-        val ch = g.optJSONObject("channel")
+        val teams = g.optJSONArray("teams").objects().map { t ->
+            Team(
+                t.optString("id"), t.optString("abbr"), t.optString("name"), t.str("logo"), color(t.str("color")),
+                t.optString("score"), t.optString("record"), t.str("result"),
+            )
+        }
         Score(
             id = g.optString("id"), eventId = g.optString("eventId"), feed = g.optString("feed"),
             league = g.optString("league"), startMs = startMs(g.str("date")), state = g.optString("state"),
             status = g.optString("status"), favorite = g.optBoolean("favorite"), pick = g.str("pick"),
             situation = g.str("situation"),
-            channel = ch?.let { c ->
-                val name = CourtsideGuide.cleanName(c.optString("name"))
-                val number = c.optString("number").trim()
-                name.takeIf { it.isNotBlank() }?.let { if (number.isNotEmpty()) "$number · $it" else it }
-            },
+            channel = g.optJSONObject("channel")?.let { channelLabel(it, teams) },
             period = g.optInt("period"), clutch = g.optBoolean("clutch"),
             notable = g.optJSONObject("notable")?.let { n -> n.str("kind")?.let { k -> k to n.optString("text") } },
-            teams = g.optJSONArray("teams").objects().map { t ->
-                Team(
-                    t.optString("id"), t.optString("abbr"), t.optString("name"), t.str("logo"), color(t.str("color")),
-                    t.optString("score"), t.optString("record"), t.str("result"),
-                )
-            },
+            teams = teams,
         )
     }
 
