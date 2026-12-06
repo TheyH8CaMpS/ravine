@@ -1098,6 +1098,11 @@ class PreviewShots {
 
         fun tabNode(tab: String) = compose.onNodeWithText(CourtsideScores.leagueLabel(tab), useUnmergedTree = true)
         val firstLabel = tabNode(labels.first()).fetchSemanticsNode()
+        for (tab in labels) {
+            val label = tabNode(tab).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals("Same tab row: $tab", firstLabel.boundsInRoot.top, label.boundsInRoot.top, 1f)
+            assertEquals("Visible without scrolling: $tab", label.size.width.toFloat(), label.boundsInRoot.width, 1f)
+        }
         val header = compose.onNodeWithText("Live now", useUnmergedTree = true).fetchSemanticsNode()
         val gap = header.boundsInRoot.top - firstLabel.boundsInRoot.bottom
         assertTrue("First section sits directly under the tabs", gap in 0f..(2f * firstLabel.size.height))

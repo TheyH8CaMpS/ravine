@@ -16,6 +16,10 @@ class CourtsideScoresTest {
       {"id":"NFL-5","eventId":"5","feed":"NFL","league":"NFL","date":"2026-11-22T18:00:00Z","state":"post","status":"Final","favorite":false,"channel":null,
        "teams":[{"id":"3","abbr":"CHI","name":"Bears","color":"#c83803","score":"27","result":"win"},{"id":"9","abbr":"GB","name":"Packers","color":"#ffb612","score":"23","result":"loss"}]}]}"""
 
+    @Test fun collegeFootballUsesCfbLabel() {
+        assertEquals("CFB", CourtsideScores.leagueLabel("NCAAF"))
+    }
+
     @Test fun parsesGames() {
         val (live, done) = CourtsideScores.parseScores(scores)
         assertTrue(live.live && live.favorite)
