@@ -28,7 +28,6 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Text
 import dev.veil.launcher.data.AppEntry
 import dev.veil.launcher.data.PackArtwork
-import dev.veil.launcher.data.rankIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -41,9 +40,9 @@ internal fun PackIconChooser(app: AppEntry, artwork: PackArtwork?, onPick: (Stri
         ) {
             Text("Choose icon for ${app.label}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Veil.Text)
             Spacer(Modifier.height(10.dp))
-            key(app.pkg, artwork) {
+            key(app.pkg, app.label, artwork) {
                 val names by produceState<List<String>?>(null) {
-                    value = withContext(Dispatchers.IO) { rankIcons(artwork?.names.orEmpty(), app.label, app.pkg) }
+                    value = withContext(Dispatchers.IO) { artwork?.namesFor(app).orEmpty() }
                 }
                 val icons = names
                 when {

@@ -62,9 +62,29 @@ internal class AppFilter {
     }
 }
 
+private val slugSeparators = Regex("[^a-z0-9]+")
+private val packageNamespaces = setOf("com", "org", "net", "io", "dev", "android", "app", "apps")
+private val appSuffixes = setOf("tv", "android", "app", "beta")
+
+internal fun iconGuesses(label: String, pkg: String): List<String> = buildSet {
+    fun words(value: String) = value.lowercase().split(slugSeparators).filter { it.isNotEmpty() }
+    fun addSlugs(parts: List<String>) {
+        if (parts.isEmpty()) return
+        add(parts.joinToString("_"))
+        val base = parts.dropLastWhile { it in appSuffixes }
+        if (base.isNotEmpty()) add(base.joinToString("_"))
+    }
+    addSlugs(words(label))
+    val packageParts = words(pkg).dropWhile { it in packageNamespaces }
+    addSlugs(packageParts)
+    // A publisher may precede the app name, as in com.publisher.nuvio.tv.
+    val appPart = packageParts.indexOfLast { it !in appSuffixes }
+    if (appPart > 0) addSlugs(packageParts.drop(appPart))
+}.toList()
+
 internal fun rankIcons(names: List<String>, label: String, pkg: String): List<String> {
     val separators = Regex("[^\\p{L}\\p{N}]+")
-    val packageWords = pkg.lowercase().split(separators) - setOf("com", "org", "net", "android", "app", "apps")
+    val packageWords = pkg.lowercase().split(separators) - packageNamespaces
     val words = (label.lowercase().split(separators) + packageWords).filter { it.isNotBlank() }.distinct()
     val (matches, rest) = names.partition { name -> words.any(name::contains) }
     return matches + rest
@@ -81,10 +101,18 @@ internal class PackIconChoices(private val prefs: SharedPreferences) {
 /** One installed pack version. Only its resources are opened, never its code. */
 internal class PackArtwork(
     private val filter: AppFilter,
-    catalog: () -> List<String> = { filter.drawables },
-    private val drawable: (String) -> Drawable?,
+    catalog: () -> List<String>,
+    private val drawableId: (String) -> Int,
+    private val drawable: (Int) -> Drawable?,
 ) {
-    val names by lazy(catalog)
+    // Resolve names once per pack version without decoding hundreds of chooser thumbnails.
+    private val listedNames by lazy { (filter.drawables + catalog()).distinct().filter { drawableId(it) != 0 } }
+
+    fun namesFor(app: AppEntry): List<String> {
+        val guesses = iconGuesses(app.label, app.pkg).filter { drawableId(it) != 0 }
+        return (guesses + rankIcons(listedNames, app.label, app.pkg)).distinct()
+    }
+
     // Budget 64 thumbnail slots. Larger trimmed images use their actual pixel cost.
     private val icons = object : LruCache<String, CachedIcon>(64 * 100 * 1024) {
         override fun sizeOf(key: String, value: CachedIcon) =
@@ -93,16 +121,20 @@ internal class PackArtwork(
     private class CachedIcon(val image: ImageBitmap?)
 
     fun applyTo(app: AppEntry, manual: String? = null): AppEntry {
+        manual?.let(::icon)?.let { return app.copy(packIcon = it) }
         val component = app.launch.component
-        val image = manual?.let(::icon)
-            ?: filter.lookup(component?.packageName ?: app.pkg, component?.className)?.let(::icon)
+        val mapped = filter.lookup(component?.packageName ?: app.pkg, component?.className)
+        val image = if (mapped != null) icon(mapped) else iconGuesses(app.label, app.pkg).firstNotNullOfOrNull(::icon)
         return image?.let { app.copy(packIcon = it) } ?: app
     }
 
     @Synchronized
     fun icon(name: String): ImageBitmap? {
         icons.get(name)?.let { return it.image }
-        val image = runCatching { drawable(name)?.let(::trimPackIcon) }.getOrNull()
+        val image = runCatching {
+            val id = drawableId(name)
+            if (id == 0) null else drawable(id)?.let(::trimPackIcon)
+        }.getOrNull()
         icons.put(name, CachedIcon(image))
         return image
     }
@@ -196,18 +228,18 @@ internal class IconPacks {
 
     private fun open(res: Resources, pkg: String): PackArtwork {
         val filter = readXml(res, pkg, "appfilter", AppFilter::parse) ?: AppFilter()
-        return PackArtwork(filter, catalog = {
-            readXml(res, pkg, "drawable") { drawableCatalog(it).ifEmpty { null } } ?: filter.drawables
-        }) { name ->
-            res.getIdentifier(name, "drawable", pkg).takeIf { it != 0 }?.let { id ->
-                val value = TypedValue()
-                res.getValue(id, value, true)
-                if (value.string?.endsWith(".xml") == false) {
-                    // Preserve source pixels even when the pack and the TV have different densities.
-                    val bitmap = BitmapFactory.decodeResource(res, id, BitmapFactory.Options().apply { inScaled = false })
-                    bitmap?.let { BitmapDrawable(res, it) }
-                } else res.getDrawable(id, null)
-            }
+        return PackArtwork(
+            filter,
+            catalog = { readXml(res, pkg, "drawable") { drawableCatalog(it).ifEmpty { null } }.orEmpty() },
+            drawableId = { name -> res.getIdentifier(name, "drawable", pkg) },
+        ) { id ->
+            val value = TypedValue()
+            res.getValue(id, value, true)
+            if (value.string?.endsWith(".xml") == false) {
+                // Preserve source pixels even when the pack and the TV have different densities.
+                val bitmap = BitmapFactory.decodeResource(res, id, BitmapFactory.Options().apply { inScaled = false })
+                bitmap?.let { BitmapDrawable(res, it) }
+            } else res.getDrawable(id, null)
         }
     }
 

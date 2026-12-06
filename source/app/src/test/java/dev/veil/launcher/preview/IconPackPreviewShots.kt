@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.util.Xml
 import android.view.inspector.WindowInspector
@@ -88,6 +89,16 @@ class IconPackPreviewShots {
         AppFilter.parse(Xml.newPullParser().apply { setInput(it, null) })
     }
 
+    private fun syntheticPack(
+        names: List<String> = mapping().drawables,
+        catalog: () -> List<String> = { emptyList() },
+        filter: AppFilter = mapping(),
+        load: (String) -> Drawable?,
+    ): PackArtwork {
+        val ids = names.mapIndexed { index, name -> name to index + 1 }.toMap()
+        return PackArtwork(filter, catalog, { ids[it] ?: 0 }) { id -> load(names[id - 1]) }
+    }
+
     @Test fun exactComponentWinsOverPackageFallbackAndMalformedItemsAreSkipped() {
         val map = mapping()
         assertEquals("wide_mark", map.lookup("fixture.player", ".TV"))
@@ -104,7 +115,7 @@ class IconPackPreviewShots {
     @Test fun trimsPackCanvasBeforeSizingAndCaching() {
         val source = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
         Canvas(source).drawRect(100f, 75f, 220f, 105f, Paint().apply { color = 0xff138fd2.toInt() })
-        val pack = PackArtwork(mapping()) { BitmapDrawable(context.resources, source) }
+        val pack = syntheticPack { BitmapDrawable(context.resources, source) }
         val entry = AppEntry("fixture.player", "Player", null, null, Intent())
         val trimmed = requireNotNull(pack.applyTo(entry).packIcon)
         assertTrue("trimmed width was ${trimmed.width}", trimmed.width in 120..124)
@@ -131,7 +142,7 @@ class IconPackPreviewShots {
         val bitmap = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
         Canvas(bitmap).drawRect(0f, 10f, 80f, 30f, Paint().apply { color = ink })
         var loads = 0
-        val pack = PackArtwork(mapping()) { name ->
+        val pack = syntheticPack { name ->
             loads++
             if (name == "wide_mark") BitmapDrawable(context.resources, bitmap) else null
         }
@@ -223,7 +234,7 @@ class IconPackPreviewShots {
         val app = AppEntry("fixture.player", "Player", null, null, Intent())
         val prefs = context.getSharedPreferences("veil", Context.MODE_PRIVATE)
         val pack = "fixture.icons"
-        fun artwork(manualExists: Boolean) = PackArtwork(mapping()) { name ->
+        fun artwork(manualExists: Boolean) = syntheticPack(listOf("phone_mark", "chosen")) { name ->
             when {
                 name == "phone_mark" -> ColorDrawable(android.graphics.Color.BLUE)
                 name == "chosen" && manualExists -> ColorDrawable(android.graphics.Color.GREEN)
@@ -252,7 +263,42 @@ class IconPackPreviewShots {
         val xml = """<resources><category title="Marks"/><item drawable="moon"/><item drawable="star"/>
             <item drawable="moon"/><item drawable="../invalid"/><item/></resources>"""
         assertEquals(listOf("moon", "star"), drawableCatalog(Xml.newPullParser().apply { setInput(xml.reader()) }))
-        assertEquals(listOf("phone_mark", "wide_mark", "_2player", "bad"), PackArtwork(mapping()) { null }.names)
+        assertEquals(listOf("phone_mark", "wide_mark", "_2player", "bad"), mapping().drawables)
+    }
+
+    private val nuvio = AppEntry("com.nuvio.tv", "Nuvio TV", null, null, Intent())
+    private val realNames = listOf("phone_mark", "wide_mark", "nuvio_tv", "nuvio", "catalog_only", "nuvio_alternate")
+
+    private fun templatePack(): PackArtwork {
+        val xml = """<resources><item drawable="an_icon"/><item drawable="another_icon"/>
+            <item drawable="catalog_only"/><item drawable="wide_mark"/><item drawable="nuvio_alternate"/></resources>"""
+        return syntheticPack(realNames, { drawableCatalog(Xml.newPullParser().apply { setInput(xml.reader()) }) }) {
+            ColorDrawable(android.graphics.Color.BLUE)
+        }
+    }
+
+    @Test fun unmappedAppsUseResolvedLabelOrPackageGuessesAutomatically() {
+        val pack = templatePack()
+        val guessed = requireNotNull(pack.icon("nuvio_tv"))
+        assertSame(guessed, pack.applyTo(nuvio.copy(pkg = "example.unlisted")).packIcon)
+        assertSame(guessed, pack.applyTo(nuvio.copy(label = "Unlisted")).packIcon)
+        assertSame(pack.icon("phone_mark"), pack.applyTo(nuvio.copy(pkg = "fixture.player")).packIcon)
+        val choices = PackIconChoices(context.getSharedPreferences("veil", Context.MODE_PRIVATE))
+        choices.set("fixture.icons", nuvio.pkg, "wide_mark")
+        assertSame(pack.icon("wide_mark"), pack.applyTo(nuvio, choices.get("fixture.icons", nuvio.pkg)).packIcon)
+        choices.set("fixture.icons", nuvio.pkg, null)
+        assertSame(guessed, pack.applyTo(nuvio, choices.get("fixture.icons", nuvio.pkg)).packIcon)
+    }
+
+    @Test fun chooserOmitsUnresolvedTemplateAndAppfilterNames() {
+        val names = templatePack().namesFor(nuvio)
+        assertTrue("keeps valid catalog entries", "catalog_only" in names)
+        assertTrue("every displayed name resolves", names.all { it in realNames })
+    }
+
+    @Test fun chooserCombinesAppfilterCatalogAndUnlistedGuessesInOrder() {
+        val names = templatePack().namesFor(nuvio)
+        assertEquals(listOf("nuvio_tv", "nuvio", "nuvio_alternate", "phone_mark", "wide_mark", "catalog_only"), names)
     }
 
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
@@ -263,7 +309,14 @@ class IconPackPreviewShots {
             (1..810).map { "mark_$it" }
         val resources = context.resources
         val loads = AtomicInteger()
-        val art = PackArtwork(mapping(), { names }) { name ->
+        // Like a Blueprint pack: only appfilter lists the bulk of the artwork. The app's
+        // two matching resources are present in the pack but absent from both indexes.
+        val mapped = names - setOf("nuvio", "nuvio_tv")
+        val xml = mapped.joinToString("", "<resources>", "</resources>") { name ->
+            """<item component="ComponentInfo{fixture.$name/.Main}" drawable="$name"/>"""
+        }
+        val filter = AppFilter.parse(Xml.newPullParser().apply { setInput(xml.reader()) })
+        val art = syntheticPack(names, { listOf("an_icon", "another_icon") }, filter) { name ->
             loads.incrementAndGet()
             // Generate distinct geometric thumbnails for the preview.
             val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
@@ -286,12 +339,14 @@ class IconPackPreviewShots {
             }
             BitmapDrawable(resources, bitmap)
         }
+        assertEquals(listOf("nuvio_tv", "nuvio") + mapped, art.namesFor(app))
+        assertEquals("catalog resolution does not decode artwork", 0, loads.get())
         var picked: String? = null
         compose.setContent { VeilTheme { PackIconChooser(app, art, { picked = it }, {}) } }
         compose.waitUntil(5000) { loads.get() >= 24 }
         compose.waitForIdle()
-        assertNotNull("first thumbnail decoded", art.icon("nuvio"))
-        val first = compose.onNodeWithText("nuvio").assertIsFocused()
+        assertNotNull("first thumbnail decoded", art.icon("nuvio_tv"))
+        val first = compose.onNodeWithText("nuvio tv").assertIsFocused()
         val dialog = WindowInspector.getGlobalWindowViews().last()
         val frame = Bitmap.createBitmap(dialog.width, dialog.height, Bitmap.Config.ARGB_8888)
         compose.runOnIdle { dialog.draw(Canvas(frame)) }
@@ -300,8 +355,8 @@ class IconPackPreviewShots {
         output.outputStream().use { frame.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
         first.performKeyInput { pressKey(Key.DirectionRight) }
-        compose.onNodeWithText("nuvio tv").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        assertEquals("nuvio_tv", picked)
+        compose.onNodeWithText("nuvio").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        assertEquals("nuvio", picked)
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(names.lastIndex)
         compose.onNodeWithText("mark 810").assertExists()
         assertTrue("only visible pages decoded", loads.get() < names.size / 4)
