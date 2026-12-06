@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -82,6 +83,7 @@ import dev.veil.launcher.data.CourtsideScores
 import dev.veil.launcher.data.CourtsideScores.Score
 import dev.veil.launcher.data.LIVE_SCORE_MAX_AGE_MS
 import dev.veil.launcher.data.MyTeams
+import dev.veil.launcher.data.Game
 import dev.veil.launcher.data.TeamScheduleSummary
 import dev.veil.launcher.data.YouTubeShows
 import dev.veil.launcher.state.GameDayState
@@ -171,6 +173,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
     val games = s.gamesFor(s.tab)
     val zone = ZoneId.systemDefault()
     val offDay = if (s.tab == ScoresState.YOURS) gameDay.offDaySummaries(now, zone, s.games) else emptyList()
+    val cards = offDay.filter { it.inSeason }
+    var focusedCardHasPage by remember(s.tab) { mutableStateOf<Boolean?>(null) }
     val summariesOnly = games.isEmpty() && offDay.isNotEmpty()
     Eyebrow("Courtside")
     Text("Scores", style = Type.Title, fontSize = 18.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 3.dp))
@@ -216,17 +220,30 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
         ).filter { it.second.isNotEmpty() }
         val list = key(s.tab) { rememberLazyListState() }
         // The list holds focus on off days so Left/Right still work without focusing each summary.
-        val listFocus = if (summariesOnly) Modifier.focusRequester(firstRow).then(rowKeys).focusable() else Modifier
+        val listFocus = if (summariesOnly && cards.isEmpty()) Modifier.focusRequester(firstRow).then(rowKeys).focusable() else Modifier
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth().then(listFocus)) {
             sections.forEachIndexed { i, (name, gs) ->
                 item(key = "h-$name") { Section(name) }
                 itemsIndexed(gs, key = { _, g -> g.id }) { index, g ->
                     val m = if (i == 0 && index == 0) Modifier.focusRequester(firstRow) else Modifier
-                    GameRow(g, context, m.then(rowKeys), stale, showLeague = s.tab == ScoresState.MORE) { Sfx.open(); s.openGame(g) }
+                    GameRow(g, context, m.then(rowKeys).onFocusChanged { if (it.isFocused) focusedCardHasPage = null }, stale, showLeague = s.tab == ScoresState.MORE) { Sfx.open(); s.openGame(g) }
                 }
             }
-            offDay.forEach { summary ->
-                item(key = "off-day-${summary.team.key}") { OffDayRow(summary, context, zone) }
+            itemsIndexed(cards, key = { _, it -> it.team.key }) { index, summary ->
+                val anchor = if (sections.isEmpty() && index == 0) Modifier.focusRequester(firstRow) else Modifier
+                val page = s.cachedPage(summary.last)
+                TeamCard(summary, s, zone, now, anchor.then(rowKeys).onFocusChanged {
+                    if (it.isFocused) focusedCardHasPage = page != null
+                }) { page?.let(s::openCached) }
+            }
+            itemsIndexed(offDay.filterNot { it.inSeason }, key = { _, it -> it.team.key }) { _, summary ->
+                val date = summary.next?.let { Instant.ofEpochMilli(it.startMs).atZone(zone).format(DateTimeFormatter.ofPattern("MMM d")) }
+                val label = when {
+                    date == null -> "Season over"
+                    summary.team.league.label == "MLB" -> "Opening Day $date"
+                    else -> "Next game $date"
+                }
+                Note("${summary.team.name} · $label")
             }
             if (sections.isEmpty() && offDay.isEmpty()) item {
                 NoteRow(
@@ -242,7 +259,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
     }
     Hint(when {
         s.tab == ScoresState.STANDINGS -> "▲ ▼ scroll  ·  ◀ ▶ tabs  ·  Back close"
-        summariesOnly -> "◀ ▶ tabs  ·  Back close"
+        focusedCardHasPage == false || (summariesOnly && focusedCardHasPage != true) -> "◀ ▶ tabs  ·  Back close"
         else -> "OK game details  ·  ◀ ▶ tabs  ·  Back close"
     })
     // Focus sits on the first row of the tab (a game, a team, or the "nothing today" line), re-placed whenever
@@ -252,35 +269,80 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScoreList(gameDay: Ga
         ScoresState.NOTABLE -> s.notable.size
         else -> games.size
     }
-    LaunchedEffect(s.tab, shape, summariesOnly, s.standingsFailed) { delay(60); runCatching { firstRow.requestFocus() } }
+    LaunchedEffect(s.tab, shape, summariesOnly, cards.firstOrNull()?.team?.key, s.standingsFailed) { delay(60); runCatching { firstRow.requestFocus() } }
+}
+
+private fun Game.outcome() = when {
+    ourScore == theirScore -> "T"
+    won == true -> "W"
+    else -> "L"
 }
 
 @Composable
-private fun OffDayRow(summary: TeamScheduleSummary, context: android.content.Context, zone: ZoneId) {
-    val next = summary.next?.let { game ->
-        val date = Instant.ofEpochMilli(game.startMs).atZone(zone)
-        val day = date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
-        val time = android.text.format.DateFormat.getTimeFormat(context).format(Date(game.startMs))
-        "${if (game.home) "vs" else "at"} ${game.opponent}  ·  $day  ·  $time"
-    } ?: "Season over"
-    val last = summary.last?.let { game ->
-        val outcome = when {
-            game.ourScore == game.theirScore -> "T"
-            game.won == true -> "W"
-            else -> "L"
+private fun CardLogo(url: String?, abbr: String, color: Color, size: Dp) {
+    val context = LocalContext.current
+    val fallback: @Composable () -> Unit = {
+        Box(Modifier.size(size).clip(CircleShape).background(color.copy(alpha = 0.25f)), contentAlignment = Alignment.Center) {
+            Text(abbr, fontSize = (size.value / 3).sp, maxLines = 1)
         }
-        "$outcome ${game.ourScore}–${game.theirScore} ${if (game.home) "vs" else "at"} ${game.opponent}"
     }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 7.dp).clip(RoundedCornerShape(7.dp))
-            .background(Veil.Text.copy(alpha = 0.05f)).padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(summary.team.name, Modifier.width(70.dp), color = Color(summary.team.color), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Next  ·  $next", style = Type.Body, color = Veil.Text, fontSize = 9.sp)
-            if (last != null) Text("Last  ·  $last", style = Type.Body, color = Dim, fontSize = 9.sp)
+    if (url.isNullOrBlank()) fallback() else {
+        val request = remember(url, context) {
+            ImageRequest.Builder(context).data(url).networkCachePolicy(coil.request.CachePolicy.DISABLED).build()
+        }
+        coil.compose.SubcomposeAsyncImage(request, null, Modifier.size(size), error = { fallback() })
+    }
+}
+
+@Composable
+private fun TeamCard(summary: TeamScheduleSummary, s: ScoresState, zone: ZoneId, now: Long, modifier: Modifier, click: () -> Unit) {
+    val next = summary.next ?: return
+    val team = summary.team
+    val groups = s.standings.firstOrNull { it.first == team.league.label }?.second?.groups.orEmpty()
+    val group = groups.firstOrNull { g -> g.rows.any { it.teamId == team.espnId } }
+    val standing = group?.rows?.firstOrNull { it.teamId == team.espnId }
+    val opponent = groups.flatMap { it.rows }.firstOrNull { it.abbr == next.opponentAbbr }
+    val day = Instant.ofEpochMilli(next.startMs).atZone(zone)
+    val days = day.toLocalDate().toEpochDay() - Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
+    val whenDay = when (days) {
+        0L -> "Today"
+        1L -> "Tomorrow"
+        in 2L..6L -> day.format(DateTimeFormatter.ofPattern("EEEE"))
+        else -> day.format(DateTimeFormatter.ofPattern("MMM d"))
+    }
+    val time = android.text.format.DateFormat.getTimeFormat(LocalContext.current).format(Date(next.startMs))
+    Surface(onClick = click, modifier = modifier.testTag("team-card-${team.key}").fillMaxWidth().padding(vertical = 2.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(7.dp)),
+        colors = ClickableSurfaceDefaults.colors(containerColor = Veil.Text.copy(alpha = 0.04f), contentColor = Veil.Text,
+            focusedContainerColor = Veil.Text.copy(alpha = 0.12f), focusedContentColor = Veil.Text),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val abbr = next.teamAbbr.ifBlank { when (team.key) { "dodgers" -> "LAD"; "lakers" -> "LAL"; else -> "LV" } }
+                CardLogo(next.teamLogo ?: standing?.logo, abbr, Color(team.color), 22.dp)
+                Text(team.name, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                if (standing != null) {
+                    val place = CourtsideScores.standingTable(team.league.label, group).rows.indexOf(standing) + 1
+                    val standingLabel = listOfNotNull(standing.record.takeIf { it.isNotBlank() },
+                        group.name.takeIf { it.isNotBlank() && place > 0 }?.let { "#$place in $it" })
+                    if (standingLabel.isNotEmpty()) Text(standingLabel.joinToString(" · "), fontSize = 8.sp, color = Dim)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                CardLogo(next.opponentLogo ?: opponent?.logo, next.opponentAbbr.ifBlank { next.opponent.take(3).uppercase() }, Dim, 15.dp)
+                Text("Next  ·  ${if (next.home) "vs" else "at"} ${next.opponent}  ·  $whenDay  ·  $time", fontSize = 9.sp)
+            }
+            summary.last?.let { Text("Last  ·  ${it.outcome()} ${it.ourScore}–${it.theirScore} ${if (it.home) "vs" else "at"} ${it.opponent}", fontSize = 9.sp) }
+            if (summary.results.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("Form", fontSize = 8.sp, color = Dim)
+                summary.results.forEach { Text(it.outcome(), fontSize = 8.sp, color = when (it.outcome()) {
+                    "W" -> Color(0xff9bc7a4); "L" -> Color(0xffd49a95); else -> Dim
+                }) }
+            }
+            if (summary.upcoming.size > 1) Text(summary.upcoming.drop(1).joinToString(" · ") {
+                val weekday = Instant.ofEpochMilli(it.startMs).atZone(zone).format(DateTimeFormatter.ofPattern("EEE"))
+                "$weekday ${if (it.home) "vs" else "at"} ${it.opponentAbbr.ifBlank { it.opponent }}"
+            }, fontSize = 8.sp, color = Dim)
         }
     }
 }

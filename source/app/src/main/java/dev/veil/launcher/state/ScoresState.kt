@@ -219,6 +219,18 @@ class ScoresState internal constructor(
         }
     }
 
+    // Keep only the most recently viewed final for each supported home team.
+    private val lastPages = mutableMapOf<String, Pair<Score, CourtsideScores.Detail>>()
+
+    internal fun cachedPage(g: dev.veil.launcher.data.Game?) =
+        g?.let { lastPages[it.team.key]?.takeIf { page -> page.first.eventId == it.id } }
+
+    internal fun openCached(page: Pair<Score, CourtsideScores.Detail>) {
+        clearGame()
+        game = page.first
+        detail = page.second
+    }
+
     fun openGame(g: Score) {
         clearGame()
         game = g
@@ -236,7 +248,12 @@ class ScoresState internal constructor(
             }
             detailRequest = null
             if (game?.id == g.id) {
-                if (result != null) detail = result else detailFailed = true
+                if (result != null) {
+                    detail = result
+                    if (g.final) dev.veil.launcher.data.MyTeams.all.filter {
+                        it.league.label == g.league && g.team(it.espnId) != null
+                    }.forEach { lastPages[it.key] = g to result }
+                } else detailFailed = true
             }
         }
     }

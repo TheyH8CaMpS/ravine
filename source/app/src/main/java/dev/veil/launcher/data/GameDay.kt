@@ -57,6 +57,9 @@ data class Game(
     /** Courtside's provider channel ("512 · Spectrum SportsNet LA"), when set up; else null. */
     val channel: String? = null,
     val refreshedAt: Long? = null,
+    val teamLogo: String? = null,
+    val opponentLogo: String? = null,
+    val teamAbbr: String = "",
 ) {
     enum class State { PRE, LIVE, FINAL }
 
@@ -79,7 +82,12 @@ data class Game(
     val won: Boolean? get() = if (state == State.FINAL && ourScore != null && theirScore != null) ourScore > theirScore else null
 }
 
-internal data class TeamScheduleSummary(val team: Team, val next: Game?, val last: Game?)
+internal data class TeamScheduleSummary(
+    val team: Team, val upcoming: List<Game>, val results: List<Game>, val inSeason: Boolean,
+) {
+    val next = upcoming.firstOrNull()
+    val last = results.lastOrNull()
+}
 
 /** Where games come from. ESPN today; Courtside later (docs/courtside.md). */
 interface GameSource {
@@ -138,6 +146,9 @@ object EspnParse {
             team = team,
             opponent = opp.str("shortDisplayName") ?: opp.str("displayName") ?: opp.optString("abbreviation"),
             opponentAbbr = opp.optString("abbreviation"),
+            teamAbbr = us.getJSONObject("team").optString("abbreviation"),
+            teamLogo = us.getJSONObject("team").str("logo") ?: us.getJSONObject("team").optJSONArray("logos")?.optJSONObject(0)?.str("href"),
+            opponentLogo = opp.str("logo") ?: opp.optJSONArray("logos")?.optJSONObject(0)?.str("href"),
             home = us.optString("homeAway") == "home",
             startMs = OffsetDateTime.parse(e.getString("date")).toInstant().toEpochMilli(),
             state = state,
@@ -252,10 +263,12 @@ object GameDay {
             val games = schedules[team.key].orEmpty()
             val listedToday = scoresToday.any { it.league == team.league.label && it.team(team.espnId) != null }
             if (listedToday || games.any { day(it.startMs) == today }) return@mapNotNull null
-            val next = games.filter { it.state == Game.State.PRE && it.startMs > now }.minByOrNull { it.startMs }
-            val last = games.filter { it.state == Game.State.FINAL && it.startMs < now && it.won != null }
-                .maxByOrNull { it.startMs }
-            if (next == null && last == null) null else TeamScheduleSummary(team, next, last)
+            if (team.key !in schedules) return@mapNotNull null
+            val upcoming = games.filter { it.state == Game.State.PRE && it.startMs > now }.sortedBy { it.startMs }.take(4)
+            val results = games.filter { it.state == Game.State.FINAL && it.startMs < now && it.won != null }
+                .sortedBy { it.startMs }.takeLast(5)
+            val inSeason = upcoming.firstOrNull()?.let { day(it.startMs) <= today.plusDays(30) } == true
+            TeamScheduleSummary(team, upcoming, results, inSeason)
         }
     }
 
